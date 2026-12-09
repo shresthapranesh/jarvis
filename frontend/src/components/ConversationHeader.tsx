@@ -30,8 +30,8 @@ interface Props {
  * The conversation's name and where it lives, held above the thread so the
  * reader keeps their bearings once the first prompt has scrolled away.
  *
- * Its content sits in the thread's own 740px column, so the title lines up
- * with the prose under it rather than with the page edge. The model is left
+ * It spans the full width, title at the left edge and a hairline below, so it
+ * reads as the page's bar rather than part of the thread. The model is left
  * out on purpose: the composer's picker shows it, and is always on screen.
  */
 export function ConversationHeader({
@@ -196,6 +196,9 @@ const styles = stylex.create({
     // The thread scroller's own gutter, so the column below lines up exactly.
     paddingInline: {default: 20, '@media (max-width: 768px)': 14},
     backgroundColor: colors.bg,
+    borderBlockEndWidth: 1,
+    borderBlockEndStyle: 'solid',
+    borderBlockEndColor: colors.border,
   },
   /**
    * The run spine is fixed to the right edge, full height, so the bar reserves
@@ -226,8 +229,6 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: space.s2,
-    maxWidth: 740,
-    marginInline: 'auto',
     minWidth: 0,
     minHeight: 24,
   },
