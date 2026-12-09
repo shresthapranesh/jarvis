@@ -3,68 +3,20 @@ import * as stylex from '@stylexjs/stylex';
 import {channels, colors, type} from '../../theme/tokens.stylex';
 
 /* ── Styles for the Settings screens ───────────────────────────────────
-   Seven tabs over one page language: the header and section scaffolding
-   come from `page` in `../ui`, and everything here is what the tabs add
-   on top — the tab strip, the tool policy rows, the config editors, the
+   The layout (grouped nav, section title) is `routes/settings.tsx`, and the
+   two-column rows are `SettingRow.tsx`; everything here is what the
+   sections add on top — the tool policy rows, the config editors, the
    model grid and the sync report. */
 
 export const settings = stylex.create({
-  tabs: {
-    display: 'flex',
-    gap: 2,
-    paddingBlock: 6,
-    marginBlockEnd: 4,
-    // Six tabs do not fit a phone; the strip scrolls rather than wraps,
-    // which would push the content down a row. The bar itself is hidden —
-    // the tabs run to the edge, which is the affordance.
-    overflowX: 'auto',
-    scrollbarWidth: 'none',
-    '::-webkit-scrollbar': {display: 'none'},
-    // `overflow-x: auto` above makes this a scroll container, which resolves
-    // its `min-height: auto` to 0 — and as a flex item in the page scroller it
-    // then shrinks to nothing the moment a tab's content overflows. That is
-    // why Tools and Config rendered with *no tab strip at all* while the short
-    // tabs looked fine. Never let it shrink.
-    flexShrink: 0,
-    // Those two long lists are also what you need the strip to leave, so it
-    // pins to the top of the page scroller instead of scrolling away. It can
-    // sit flush at 0 because `root` below moves the scroller's top padding
-    // onto the header — otherwise the strip would pin *below* that padding and
-    // rows would scroll through the transparent band above it. The negative
-    // inline margin (cancelled by matching padding) stretches its opaque
-    // background across the page gutters for the same reason.
-    position: 'sticky',
-    insetBlockStart: 0,
-    zIndex: 3,
-    backgroundColor: colors.bg,
-    marginInline: {default: -40, '@media (max-width: 768px)': -16},
-    paddingInline: {default: 40, '@media (max-width: 768px)': 16},
-  },
-
-  /** On `page.scroll`: hand the top padding to `chromeTop` — see `tabs`. */
-  root: {paddingBlockStart: 0},
-  chromeTop: {paddingBlockStart: {default: 32, '@media (max-width: 768px)': 20}},
-  tab: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 7,
-    paddingBlock: 6,
-    paddingInline: 12,
-    fontSize: type.tBody,
-    fontFamily: 'inherit',
-    color: {default: colors.textDim, ':hover': colors.text},
-    backgroundColor: {default: 'transparent', ':hover': colors.surface},
-    borderStyle: 'none',
-    borderRadius: 6,
-    cursor: 'pointer',
-    whiteSpace: 'nowrap',
-    textDecoration: 'none',
-    transition: 'color 0.14s ease, background 0.14s ease',
-  },
-  tabActive: {color: colors.text, fontWeight: 500, backgroundColor: colors.surface2},
+  /** A list- or grid-bodied group on a settings section (catalog, servers). */
+  group: {marginBlockEnd: 12},
 
   /** Buttons that ride along a section heading, pushed to its right edge. */
   sectionActions: {marginInlineStart: 'auto', display: 'flex', gap: 8, fontWeight: 400},
+
+  /** A badge that is also a link (Advanced: where a managed key is edited). */
+  badgeLink: {textDecoration: 'none', color: {default: colors.textDim, ':hover': colors.text}},
 
   /** An icon action that rides along a row's badge line, pushed to the right. */
   rowHeadAction: {marginInlineStart: 'auto'},
@@ -191,8 +143,8 @@ export const models = stylex.create({
   name: {fontFamily: type.body, minWidth: 0, flexShrink: 1},
   idLine: {fontFamily: type.mono, fontSize: type.tSmall, overflowWrap: 'anywhere'},
   /** The single "which model is the default" control, in the filter row. */
-  defaultPicker: {display: 'flex', alignItems: 'center', gap: 6, minWidth: 0},
-  defaultSelect: {flexGrow: 0, flexShrink: 1, flexBasis: 260, fontFamily: type.mono},
+  /** A select filling a settings row's control column. */
+  rowSelect: {width: '100%', minWidth: 0},
   window: {color: colors.textDim, fontSize: type.tSmall, whiteSpace: 'nowrap'},
 });
 
@@ -283,6 +235,7 @@ export const sync = stylex.create({
 
 /** Settings → Tools: one row per tool, grouped by family then server. */
 export const tools = stylex.create({
+  intro: {margin: 0, fontSize: type.tSmall, lineHeight: 1.5, color: colors.textDim, maxWidth: 640},
   kind: {marginBlockStart: 18},
   kindTitle: {
     display: 'flex',

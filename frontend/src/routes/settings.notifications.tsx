@@ -1,5 +1,8 @@
-import {createFileRoute} from '@tanstack/react-router';
+import {createFileRoute, redirect} from '@tanstack/react-router';
 
-import {NotificationsTab} from '../components/settings/NotificationsTab';
-
-export const Route = createFileRoute('/settings/notifications')({component: NotificationsTab});
+// Folded into another section when Settings was regrouped; kept so old links land.
+export const Route = createFileRoute('/settings/notifications')({
+  beforeLoad: () => {
+    throw redirect({to: '/settings/bots', replace: true});
+  },
+});

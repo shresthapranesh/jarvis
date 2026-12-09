@@ -25,6 +25,7 @@ import {EditIcon, PlusIcon, TrashIcon} from '../icons';
 import {item} from '../memory.styles';
 import {useQueryRetry} from '../QueryBoundary';
 import {badge, btn, field, iconBtn, page} from '../ui';
+import {EmptyLine, GroupHeading} from './SettingRow';
 import {settings} from './settings.styles';
 
 interface ChannelDraft {
@@ -122,18 +123,16 @@ export function NotificationsTab() {
   const draftValid = Boolean(draft.name.trim() && draft.target.trim());
 
   return (
-    <div {...stylex.props(page.section)}>
-      <h2 {...stylex.props(page.sectionTitle)}>
-        Channels <span {...stylex.props(page.count)}>{channels.length}</span>
-        <span {...stylex.props(page.sectionHint)}>
-          chat IDs from @userinfobot (Telegram) or Developer Mode → Copy ID (Discord)
-        </span>
-        <span {...stylex.props(settings.sectionActions)}>
-          <button {...stylex.props(btn.base, btn.primary)} onClick={openAdd}>
+    <section {...stylex.props(page.section, settings.group)}>
+      <GroupHeading
+        title="Notification channels"
+        hint="Pick these by name in an automation or workflow"
+        actions={
+          <button {...stylex.props(btn.base)} onClick={openAdd}>
             <PlusIcon size={14} /> New channel
           </button>
-        </span>
-      </h2>
+        }
+      />
 
       {refsInUse.length > 0 && (
         <div {...stylex.props(page.error)}>
@@ -148,13 +147,11 @@ export function NotificationsTab() {
       )}
 
       {channels.length === 0 ? (
-        <div {...stylex.props(page.empty)}>
-          <p>No channels yet.</p>
-          <p>Create one to get notified when automations finish, fail, or detect changes.</p>
-          <button {...stylex.props(btn.base, btn.primary)} onClick={openAdd}>
-            <PlusIcon size={14} /> New channel
-          </button>
-        </div>
+        <EmptyLine>
+          None yet. Add a Telegram chat or Discord channel to hear when automations finish, fail or
+          spot a change. Chat IDs come from @userinfobot (Telegram) or Developer Mode → Copy ID
+          (Discord).
+        </EmptyLine>
       ) : (
         <ul {...stylex.props(page.list)}>
           {channels.map((ch) => (
@@ -256,6 +253,6 @@ export function NotificationsTab() {
         onConfirm={() => deleteTarget && void deleteMut.run(deleteTarget.id)}
         onCancel={() => setDeleteTarget(null)}
       />
-    </div>
+    </section>
   );
 }

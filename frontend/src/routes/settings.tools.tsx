@@ -1,5 +1,5 @@
 import {createFileRoute} from '@tanstack/react-router';
 
-import {ToolsTab} from '../components/settings/ToolsTab';
+import {ToolsSection} from '../components/settings/ConfigSections';
 
-export const Route = createFileRoute('/settings/tools')({component: ToolsTab});
+export const Route = createFileRoute('/settings/tools')({component: ToolsSection});

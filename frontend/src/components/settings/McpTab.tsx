@@ -14,6 +14,7 @@ import {badge, btn, iconBtn, page} from '../ui';
 import type {McpFormState} from './mcpConfig';
 import {formToConfigJson, prettyJson} from './mcpConfig';
 import {McpServerModal} from './McpServerModal';
+import {EmptyLine, GroupHeading} from './SettingRow';
 import {settings} from './settings.styles';
 
 export function McpTab() {
@@ -143,38 +144,39 @@ export function McpTab() {
   );
 
   return (
-    <div {...stylex.props(page.section)}>
-      <h2 {...stylex.props(page.sectionTitle)}>
-        Servers <span {...stylex.props(page.count)}>{servers.length}</span>
-        <span {...stylex.props(page.sectionHint)}>
-          {totalTools} tools loaded · {boundTools} in every prompt
-        </span>
-        <span {...stylex.props(settings.sectionActions)}>
-          <button
-            {...stylex.props(btn.base)}
-            onClick={() => void reloadMut.run()}
-            disabled={reloadMut.pending}
-            title="Reload MCP connections"
-          >
-            {reloadMut.pending ? 'Reloading…' : 'Reload'}
-          </button>
-          <button {...stylex.props(btn.base, btn.primary)} onClick={() => setShowAdd(true)}>
-            <PlusIcon size={14} /> Add server
-          </button>
-        </span>
-      </h2>
+    <section {...stylex.props(page.section, settings.group)}>
+      <GroupHeading
+        title="MCP servers"
+        hint={
+          servers.length > 0
+            ? `${totalTools} tools · ${boundTools} in every prompt`
+            : 'Outside tools over the Model Context Protocol'
+        }
+        actions={
+          <>
+            {servers.length > 0 && (
+              <button
+                {...stylex.props(btn.base)}
+                onClick={() => void reloadMut.run()}
+                disabled={reloadMut.pending}
+                title="Reconnect every MCP server"
+              >
+                {reloadMut.pending ? 'Reloading…' : 'Reload'}
+              </button>
+            )}
+            <button {...stylex.props(btn.base)} onClick={() => setShowAdd(true)}>
+              <PlusIcon size={14} /> Add server
+            </button>
+          </>
+        }
+      />
 
       {servers.length === 0 ? (
-        <div {...stylex.props(page.empty)}>
-          <p>No MCP servers configured.</p>
-          <p>
-            MCP servers extend the agent with external tools — start from a preset or add your own
-            stdio/HTTP server.
-          </p>
-          <button {...stylex.props(btn.base, btn.primary)} onClick={() => setShowAdd(true)}>
-            <PlusIcon size={14} /> Add your first server
-          </button>
-        </div>
+        <EmptyLine>
+          None connected. Start from a preset or add your own stdio or HTTP server. Servers in{' '}
+          <code>JARVIS_MCP_SERVERS</code> or <code>~/.jarvis/mcp.json</code> show up here too; one
+          added here wins.
+        </EmptyLine>
       ) : (
         <ul {...stylex.props(page.list)}>
           {servers.map((s: any) => (
@@ -231,7 +233,7 @@ export function McpTab() {
         onConfirm={() => deleteTarget && void removeMut.run(deleteTarget)}
         onCancel={() => setDeleteTarget(null)}
       />
-    </div>
+    </section>
   );
 }
 

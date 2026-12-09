@@ -9,6 +9,7 @@ import {FormModal} from '../FormModal';
 import {EditIcon, PlusIcon, TrashIcon} from '../icons';
 import {skill} from '../memory.styles';
 import {badge, btn, field, iconBtn, page} from '../ui';
+import {EmptyLine, GroupHeading} from './SettingRow';
 import {models, settings, sync} from './settings.styles';
 
 /** Well-known OpenAI-compatible servers: a name and the URL their docs give. */
@@ -111,22 +112,22 @@ export function EndpointsSection({
   };
 
   return (
-    <div {...stylex.props(page.section)}>
-      <h2 {...stylex.props(page.sectionTitle)}>
-        Endpoints <span {...stylex.props(page.count)}>{endpoints.length}</span>
-        <span {...stylex.props(page.sectionHint)}>OpenAI-compatible servers</span>
-        <span {...stylex.props(settings.sectionActions)}>
+    <section {...stylex.props(page.section, settings.group)}>
+      <GroupHeading
+        title="Endpoints"
+        hint="OpenAI-compatible servers"
+        actions={
           <button {...stylex.props(btn.base)} onClick={() => setEditor({mode: 'add'})}>
             <PlusIcon size={14} /> Add endpoint
           </button>
-        </span>
-      </h2>
+        }
+      />
 
       {endpoints.length === 0 ? (
-        <div {...stylex.props(page.empty)}>
-          None yet. Add any server that speaks OpenAI's API (OpenAI, Groq, vLLM, LM Studio,
+        <EmptyLine>
+          None yet. Add any server that speaks OpenAI&apos;s API (OpenAI, Groq, vLLM, LM Studio,
           llama.cpp…) and its name becomes a provider for your models.
-        </div>
+        </EmptyLine>
       ) : (
         <ul {...stylex.props(models.grid)}>
           {endpoints.map((e) => {
@@ -190,7 +191,7 @@ export function EndpointsSection({
         onConfirm={() => removing && void removeMut.run(removing.name)}
         onCancel={() => setRemoving(null)}
       />
-    </div>
+    </section>
   );
 }
 
