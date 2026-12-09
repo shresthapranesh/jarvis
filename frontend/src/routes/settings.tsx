@@ -1,113 +1,146 @@
 import * as stylex from '@stylexjs/stylex';
 import {createFileRoute, Link, Outlet, useLocation} from '@tanstack/react-router';
-import {useLazyLoadQuery} from 'react-relay';
 
-import type {McpServersQuery as TMcpServersQuery} from '../__generated__/McpServersQuery.graphql';
-import type {ModelCatalogQuery as TModelCatalogQuery} from '../__generated__/ModelCatalogQuery.graphql';
-import type {NotificationChannelsQuery as TNotificationChannelsQuery} from '../__generated__/NotificationChannelsQuery.graphql';
-import type {SettingsQuery as TSettingsQuery} from '../__generated__/SettingsQuery.graphql';
-import type {ToolsQuery as TToolsQuery} from '../__generated__/ToolsQuery.graphql';
-import {QueryBoundary, useQueryRetry} from '../components/QueryBoundary';
-import {settings} from '../components/settings/settings.styles';
-import type {SettingsTab} from '../components/settings/tabs';
-import {SETTINGS_TABS, tabFromPathname} from '../components/settings/tabs';
+import {QueryBoundary} from '../components/QueryBoundary';
+import {SETTINGS_GROUPS, sectionFromPathname} from '../components/settings/sections';
 import {page} from '../components/ui';
-import {mcpServersQuery} from '../relay/McpServersQuery';
-import {modelCatalogQuery} from '../relay/ModelCatalogQuery';
-import {notificationChannelsQuery} from '../relay/NotificationChannelsQuery';
-import {settingsQuery} from '../relay/SettingsQuery';
-import {toolsQuery} from '../relay/ToolsQuery';
+import {colors, layout, type} from '../theme/tokens.stylex';
 
-// A layout route: `/settings` renders the chrome — title, tab strip, the
-// active tab's blurb — and each tab is a child route below it. The strip
-// therefore belongs to the layout, so it is on screen for every tab and
-// cannot be re-mounted (or omitted) by whichever tab is showing.
-export const Route = createFileRoute('/settings')({component: SettingsRoute});
-
-function SettingsRoute() {
-  return (
-    <QueryBoundary
-      label="Failed to load settings"
-      fallback={<div {...stylex.props(page.empty)}>Loading…</div>}
-    >
-      <SettingsLayout />
-    </QueryBoundary>
-  );
-}
+// A layout route: `/settings` renders the chrome — the grouped section nav
+// and the active section's title — and each section is a child route. The nav
+// belongs to the layout, so it stays put while a section loads or re-mounts.
+export const Route = createFileRoute('/settings')({component: SettingsLayout});
 
 function SettingsLayout() {
-  const active = tabFromPathname(useLocation().pathname);
-
-  // The same five queries the tabs below read; Relay serves them all from one
-  // store, so the counts cost no extra round trips.
-  const retry = useQueryRetry();
-  const channelData = useLazyLoadQuery<TNotificationChannelsQuery>(
-    notificationChannelsQuery,
-    {},
-    {fetchPolicy: 'store-and-network', fetchKey: retry},
-  );
-  const mcpData = useLazyLoadQuery<TMcpServersQuery>(
-    mcpServersQuery,
-    {},
-    {fetchPolicy: 'store-and-network', fetchKey: retry},
-  );
-  const modelData = useLazyLoadQuery<TModelCatalogQuery>(
-    modelCatalogQuery,
-    {},
-    {fetchPolicy: 'store-and-network', fetchKey: retry},
-  );
-  const toolData = useLazyLoadQuery<TToolsQuery>(
-    toolsQuery,
-    {},
-    {fetchPolicy: 'store-and-network', fetchKey: retry},
-  );
-  const settingData = useLazyLoadQuery<TSettingsQuery>(
-    settingsQuery,
-    {},
-    {fetchPolicy: 'store-and-network', fetchKey: retry},
-  );
-
-  // null = nothing countable; the tab renders without a badge. Maintenance is
-  // two actions, not a list, so a number there would be noise.
-  const counts: Record<SettingsTab, number | null> = {
-    mcp: mcpData.mcpServers.length,
-    tools: toolData.tools.length,
-    notifications: channelData.notificationChannels.length,
-    models: modelData?.models?.available?.length ?? 0,
-    // Every other badge is "how many rows this tab lists", and so is the
-    // Config section heading — counting only the set ones here made the tab
-    // say 4 next to a heading saying 12. The set count stays in that
-    // heading's hint, which is where it means something.
-    config: settingData.settings.length,
-  };
+  const active = sectionFromPathname(useLocation().pathname);
 
   return (
-    <div {...stylex.props(page.scroll, settings.root)}>
-      {/* Title only. The per-tab blurb sits *below* the strip: it varies in
-          height between tabs, and above the strip that made the tabs jump
-          under the cursor on every switch. */}
-      <header {...stylex.props(page.header, settings.chromeTop)}>
-        <div {...stylex.props(page.headerMain)}>
-          <h1 {...stylex.props(page.title)}>Settings</h1>
-        </div>
-      </header>
-
-      <nav {...stylex.props(settings.tabs)} aria-label="Settings sections">
-        {SETTINGS_TABS.map((t) => (
-          <Link
-            key={t.id}
-            to={t.to}
-            {...stylex.props(settings.tab, t.id === active.id && settings.tabActive)}
-          >
-            {t.label}
-            {counts[t.id] !== null && <span {...stylex.props(page.count)}>{counts[t.id]}</span>}
-          </Link>
+    <div {...stylex.props(s.root)}>
+      <nav {...stylex.props(s.nav)} aria-label="Settings sections">
+        <h1 {...stylex.props(s.title)}>Settings</h1>
+        {SETTINGS_GROUPS.map((g) => (
+          <div key={g.label} {...stylex.props(s.navGroup)}>
+            <div {...stylex.props(s.navGroupLabel)}>{g.label}</div>
+            {g.sections.map((sec) => (
+              <Link
+                key={sec.id}
+                to={sec.to}
+                {...stylex.props(s.navItem, sec.id === active.id && s.navItemActive)}
+                aria-current={sec.id === active.id ? 'page' : undefined}
+              >
+                {sec.label}
+              </Link>
+            ))}
+          </div>
         ))}
       </nav>
 
-      <p {...stylex.props(page.subtitle)}>{active.subtitle}</p>
-
-      <Outlet />
+      <div {...stylex.props(s.body)}>
+        <header {...stylex.props(s.header)}>
+          <h2 {...stylex.props(s.sectionTitle)}>{active.label}</h2>
+          <p {...stylex.props(page.subtitle)}>{active.subtitle}</p>
+        </header>
+        {/* Per section, so one section failing to load leaves the nav usable. */}
+        <QueryBoundary
+          key={active.id}
+          label={`Failed to load ${active.label}`}
+          fallback={<div {...stylex.props(page.empty)}>Loading…</div>}
+        >
+          <Outlet />
+        </QueryBoundary>
+      </div>
     </div>
   );
 }
+
+// Below this the nav becomes a strip above the section: beside the app's own
+// sidebar, a second column leaves the section too narrow for its rows.
+const NARROW = '@media (max-width: 1024px)';
+const MOBILE = '@media (max-width: 768px)';
+
+const s = stylex.create({
+  // One scroller for the page; the nav pins inside it on desktop. On a phone
+  // the nav becomes a strip of links above the section instead of a column.
+  root: {
+    height: '100%',
+    overflowY: 'auto',
+    display: 'grid',
+    gridTemplateColumns: {default: '200px minmax(0, 1fr)', [NARROW]: 'minmax(0, 1fr)'},
+    alignItems: 'start',
+    columnGap: 40,
+    paddingInline: {default: layout.pageGutter, [MOBILE]: 16},
+    paddingBlockEnd: 48,
+  },
+  nav: {
+    position: 'sticky',
+    insetBlockStart: 0,
+    zIndex: 3,
+    backgroundColor: colors.bg,
+    display: 'flex',
+    flexDirection: {default: 'column', [NARROW]: 'row'},
+    alignItems: {default: 'stretch', [NARROW]: 'center'},
+    gap: {default: 0, [NARROW]: 4},
+    paddingBlockStart: {default: layout.pageTop, [NARROW]: 12},
+    paddingBlockEnd: {default: 0, [NARROW]: 8},
+    overflowX: {default: null, [NARROW]: 'auto'},
+    scrollbarWidth: 'none',
+    marginInline: {default: 0, [MOBILE]: -16},
+    paddingInline: {default: 0, [MOBILE]: 16},
+  },
+  title: {
+    fontSize: {default: type.tPage, [NARROW]: type.tBody},
+    fontWeight: 600,
+    lineHeight: 1.3,
+    marginBlock: {default: '0 12px', [NARROW]: 0},
+    marginInline: {default: 0, [NARROW]: '0 8px'},
+    paddingInline: {default: 10, [NARROW]: 0},
+    color: colors.text,
+    whiteSpace: 'nowrap',
+  },
+  navGroup: {
+    display: 'flex',
+    flexDirection: {default: 'column', [NARROW]: 'row'},
+    gap: {default: 1, [NARROW]: 4},
+    marginBlockStart: {default: 14, [NARROW]: 0},
+  },
+  navGroupLabel: {
+    display: {default: 'block', [NARROW]: 'none'},
+    fontSize: type.tMicro,
+    color: colors.textFaint,
+    paddingInline: 10,
+    paddingBlockEnd: 4,
+  },
+  navItem: {
+    display: 'block',
+    paddingBlock: 6,
+    paddingInline: 10,
+    borderRadius: 6,
+    fontSize: type.tUi,
+    color: {default: colors.textDim, ':hover': colors.text},
+    backgroundColor: {default: 'transparent', ':hover': colors.surface},
+    textDecoration: 'none',
+    whiteSpace: 'nowrap',
+    transition: 'color 0.14s ease, background 0.14s ease',
+  },
+  navItemActive: {
+    color: {default: colors.text, ':hover': colors.text},
+    backgroundColor: {default: colors.surface2, ':hover': colors.surface2},
+    fontWeight: 500,
+  },
+  body: {
+    minWidth: 0,
+    maxWidth: 920,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 20,
+    paddingBlockStart: {default: layout.pageTop, [NARROW]: 8},
+  },
+  header: {display: 'flex', flexDirection: 'column', gap: 4},
+  sectionTitle: {
+    margin: 0,
+    fontSize: type.tPage,
+    fontWeight: 600,
+    lineHeight: 1.3,
+    color: colors.text,
+  },
+});

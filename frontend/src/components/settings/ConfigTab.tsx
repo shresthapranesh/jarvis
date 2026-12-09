@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
+import {Link} from '@tanstack/react-router';
 import {useMemo, useState} from 'react';
 import {useLazyLoadQuery} from 'react-relay';
 
@@ -12,6 +13,8 @@ import {SearchIcon, TrashIcon} from '../icons';
 import {useQueryRetry} from '../QueryBoundary';
 import {badge, btn, codeField, field, iconBtn, page, TimeAgo} from '../ui';
 // `settings` and `tools` are also local variable names in these tabs.
+import {sectionForOwner} from './sections';
+import {GroupHeading} from './SettingRow';
 import {configNew, settings as sx, tools as toolStyles} from './settings.styles';
 
 type Setting = TSettingsQuery['response']['settings'][number];
@@ -50,10 +53,10 @@ export function ConfigTab() {
 
   return (
     <div {...stylex.props(page.section)}>
-      <h2 {...stylex.props(page.sectionTitle)}>
-        Config <span {...stylex.props(page.count)}>{settings.length}</span>
-        <span {...stylex.props(page.sectionHint)}>{setCount} set</span>
-      </h2>
+      <GroupHeading
+        title="All keys"
+        hint={`${settings.length} keys · ${setCount} set · a change applies at once unless it needs a restart`}
+      />
 
       <div {...stylex.props(sx.filterRow)}>
         <div {...stylex.props(sx.search)}>
@@ -67,14 +70,14 @@ export function ConfigTab() {
         </div>
         <label
           {...stylex.props(toolStyles.toggle)}
-          title="Show settings that another tab manages; they are read-only here"
+          title="Show keys another section edits; they are read-only here"
         >
           <input
             type="checkbox"
             checked={showManaged}
             onChange={(e) => setShowManaged(e.target.checked)}
           />
-          <span>Show settings managed by other tabs</span>
+          <span>Show keys other sections manage</span>
         </label>
         <button {...stylex.props(btn.base)} onClick={() => setAdding(true)}>
           Add custom key
@@ -174,14 +177,7 @@ function SettingRow({
         <div {...stylex.props(toolStyles.rowHead)}>
           <span {...stylex.props(toolStyles.rowName)}>{setting.label}</span>
           <code {...stylex.props(codeField.key)}>{setting.key}</code>
-          {managed && (
-            <span
-              {...stylex.props(badge.base)}
-              title={`Edited on the ${setting.managedBy} tab, which rewrites this key wholesale.`}
-            >
-              managed by {setting.managedBy}
-            </span>
-          )}
+          {managed && <ManagedBadge owner={setting.managedBy} />}
           {setting.restartRequired && (
             <span
               {...stylex.props(badge.base)}
@@ -289,6 +285,22 @@ function SettingRow({
         onCancel={() => setConfirmClear(false)}
       />
     </li>
+  );
+}
+
+/** Where a managed key is edited — a link when that's a settings section,
+ *  plain text when the server itself owns it. */
+function ManagedBadge({owner}: {owner: string}) {
+  const section = sectionForOwner(owner);
+  const title = `Rewritten wholesale by ${section?.label ?? owner}, so it is read-only here.`;
+  return section ? (
+    <Link to={section.to} {...stylex.props(badge.base, sx.badgeLink)} title={title}>
+      edit in {section.label}
+    </Link>
+  ) : (
+    <span {...stylex.props(badge.base)} title={title}>
+      managed by {owner}
+    </span>
   );
 }
 

@@ -10,6 +10,7 @@ import {SearchIcon} from '../icons';
 import {useQueryRetry} from '../QueryBoundary';
 import {badge, field, page} from '../ui';
 // `tools` is also a local variable name in this tab.
+import {GroupHeading} from './SettingRow';
 import {settings as sx, tools as toolStyles} from './settings.styles';
 
 type Tool = TToolsQuery['response']['tools'][number];
@@ -86,13 +87,15 @@ export function ToolsTab() {
   }
 
   return (
-    <div {...stylex.props(page.section)}>
-      <h2 {...stylex.props(page.sectionTitle)}>
-        Tools <span {...stylex.props(page.count)}>{tools.length}</span>
-        <span {...stylex.props(page.sectionHint)}>
-          {off} off · {gated} need approval
-        </span>
-      </h2>
+    <section {...stylex.props(page.section, sx.group)}>
+      <GroupHeading
+        title="Tools"
+        hint={`${tools.length} tools · ${off} off · ${gated} ask first`}
+      />
+      <p {...stylex.props(toolStyles.intro)}>
+        Untick Enabled to take a tool away. Tick Ask first to make every call wait for your
+        approval, in chats, automations and board tasks alike.
+      </p>
 
       <div {...stylex.props(sx.filterRow)}>
         <div {...stylex.props(sx.search)}>
@@ -143,7 +146,7 @@ export function ToolsTab() {
           </section>
         ))
       )}
-    </div>
+    </section>
   );
 }
 

@@ -31,7 +31,12 @@ import { Route as SettingsToolsRouteImport } from './routes/settings.tools'
 import { Route as SettingsNotificationsRouteImport } from './routes/settings.notifications'
 import { Route as SettingsModelsRouteImport } from './routes/settings.models'
 import { Route as SettingsMcpRouteImport } from './routes/settings.mcp'
+import { Route as SettingsGeneralRouteImport } from './routes/settings.general'
 import { Route as SettingsConfigRouteImport } from './routes/settings.config'
+import { Route as SettingsBrowserRouteImport } from './routes/settings.browser'
+import { Route as SettingsBotsRouteImport } from './routes/settings.bots'
+import { Route as SettingsApprovalsRouteImport } from './routes/settings.approvals'
+import { Route as SettingsAdvancedRouteImport } from './routes/settings.advanced'
 import { Route as ProjectsIdRouteImport } from './routes/projects.$id'
 import { Route as CIdRouteImport } from './routes/c.$id'
 import { Route as AutomationIdRouteImport } from './routes/automation.$id'
@@ -150,9 +155,34 @@ const SettingsMcpRoute = SettingsMcpRouteImport.update({
   path: '/mcp',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
+  id: '/general',
+  path: '/general',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsConfigRoute = SettingsConfigRouteImport.update({
   id: '/config',
   path: '/config',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsBrowserRoute = SettingsBrowserRouteImport.update({
+  id: '/browser',
+  path: '/browser',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsBotsRoute = SettingsBotsRouteImport.update({
+  id: '/bots',
+  path: '/bots',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsApprovalsRoute = SettingsApprovalsRouteImport.update({
+  id: '/approvals',
+  path: '/approvals',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsAdvancedRoute = SettingsAdvancedRouteImport.update({
+  id: '/advanced',
+  path: '/advanced',
   getParentRoute: () => SettingsRoute,
 } as any)
 const ProjectsIdRoute = ProjectsIdRouteImport.update({
@@ -208,7 +238,12 @@ export interface FileRoutesByFullPath {
   '/automation/$id': typeof AutomationIdRouteWithChildren
   '/c/$id': typeof CIdRoute
   '/projects/$id': typeof ProjectsIdRoute
+  '/settings/advanced': typeof SettingsAdvancedRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/bots': typeof SettingsBotsRoute
+  '/settings/browser': typeof SettingsBrowserRoute
   '/settings/config': typeof SettingsConfigRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/mcp': typeof SettingsMcpRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
@@ -235,7 +270,12 @@ export interface FileRoutesByTo {
   '/tasks': typeof TasksRoute
   '/c/$id': typeof CIdRoute
   '/projects/$id': typeof ProjectsIdRoute
+  '/settings/advanced': typeof SettingsAdvancedRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/bots': typeof SettingsBotsRoute
+  '/settings/browser': typeof SettingsBrowserRoute
   '/settings/config': typeof SettingsConfigRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/mcp': typeof SettingsMcpRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
@@ -267,7 +307,12 @@ export interface FileRoutesById {
   '/automation/$id': typeof AutomationIdRouteWithChildren
   '/c/$id': typeof CIdRoute
   '/projects/$id': typeof ProjectsIdRoute
+  '/settings/advanced': typeof SettingsAdvancedRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/bots': typeof SettingsBotsRoute
+  '/settings/browser': typeof SettingsBrowserRoute
   '/settings/config': typeof SettingsConfigRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/mcp': typeof SettingsMcpRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
@@ -301,7 +346,12 @@ export interface FileRouteTypes {
     | '/automation/$id'
     | '/c/$id'
     | '/projects/$id'
+    | '/settings/advanced'
+    | '/settings/approvals'
+    | '/settings/bots'
+    | '/settings/browser'
     | '/settings/config'
+    | '/settings/general'
     | '/settings/mcp'
     | '/settings/models'
     | '/settings/notifications'
@@ -328,7 +378,12 @@ export interface FileRouteTypes {
     | '/tasks'
     | '/c/$id'
     | '/projects/$id'
+    | '/settings/advanced'
+    | '/settings/approvals'
+    | '/settings/bots'
+    | '/settings/browser'
     | '/settings/config'
+    | '/settings/general'
     | '/settings/mcp'
     | '/settings/models'
     | '/settings/notifications'
@@ -359,7 +414,12 @@ export interface FileRouteTypes {
     | '/automation/$id'
     | '/c/$id'
     | '/projects/$id'
+    | '/settings/advanced'
+    | '/settings/approvals'
+    | '/settings/bots'
+    | '/settings/browser'
     | '/settings/config'
+    | '/settings/general'
     | '/settings/mcp'
     | '/settings/models'
     | '/settings/notifications'
@@ -548,11 +608,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsMcpRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/general': {
+      id: '/settings/general'
+      path: '/general'
+      fullPath: '/settings/general'
+      preLoaderRoute: typeof SettingsGeneralRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/config': {
       id: '/settings/config'
       path: '/config'
       fullPath: '/settings/config'
       preLoaderRoute: typeof SettingsConfigRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/browser': {
+      id: '/settings/browser'
+      path: '/browser'
+      fullPath: '/settings/browser'
+      preLoaderRoute: typeof SettingsBrowserRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/bots': {
+      id: '/settings/bots'
+      path: '/bots'
+      fullPath: '/settings/bots'
+      preLoaderRoute: typeof SettingsBotsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/approvals': {
+      id: '/settings/approvals'
+      path: '/approvals'
+      fullPath: '/settings/approvals'
+      preLoaderRoute: typeof SettingsApprovalsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/advanced': {
+      id: '/settings/advanced'
+      path: '/advanced'
+      fullPath: '/settings/advanced'
+      preLoaderRoute: typeof SettingsAdvancedRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/projects/$id': {
@@ -650,7 +745,12 @@ const ProjectsRouteWithChildren = ProjectsRoute._addFileChildren(
 )
 
 interface SettingsRouteChildren {
+  SettingsAdvancedRoute: typeof SettingsAdvancedRoute
+  SettingsApprovalsRoute: typeof SettingsApprovalsRoute
+  SettingsBotsRoute: typeof SettingsBotsRoute
+  SettingsBrowserRoute: typeof SettingsBrowserRoute
   SettingsConfigRoute: typeof SettingsConfigRoute
+  SettingsGeneralRoute: typeof SettingsGeneralRoute
   SettingsMcpRoute: typeof SettingsMcpRoute
   SettingsModelsRoute: typeof SettingsModelsRoute
   SettingsNotificationsRoute: typeof SettingsNotificationsRoute
@@ -659,7 +759,12 @@ interface SettingsRouteChildren {
 }
 
 const SettingsRouteChildren: SettingsRouteChildren = {
+  SettingsAdvancedRoute: SettingsAdvancedRoute,
+  SettingsApprovalsRoute: SettingsApprovalsRoute,
+  SettingsBotsRoute: SettingsBotsRoute,
+  SettingsBrowserRoute: SettingsBrowserRoute,
   SettingsConfigRoute: SettingsConfigRoute,
+  SettingsGeneralRoute: SettingsGeneralRoute,
   SettingsMcpRoute: SettingsMcpRoute,
   SettingsModelsRoute: SettingsModelsRoute,
   SettingsNotificationsRoute: SettingsNotificationsRoute,

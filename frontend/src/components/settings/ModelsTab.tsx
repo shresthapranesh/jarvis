@@ -17,6 +17,13 @@ import {useQueryRetry} from '../QueryBoundary';
 import {badge, btn, field, iconBtn, page} from '../ui';
 import {EndpointsSection} from './EndpointsSection';
 import {ModelSyncModal} from './ModelSyncModal';
+import {
+  ConfigKeyRow,
+  GroupHeading,
+  SettingRow,
+  SettingsGroupBlock,
+  useConfigSettings,
+} from './SettingRow';
 import {models, settings} from './settings.styles';
 
 type ModelEditor = {mode: 'add'} | {mode: 'edit'; model: CatalogModel};
@@ -36,6 +43,7 @@ export function ModelsTab() {
   const [deleteTarget, setDeleteTarget] = useState<CatalogModel | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
   const [effortTarget, setEffortTarget] = useState<CatalogModel | null>(null);
+  const config = useConfigSettings();
 
   const refresh = refreshModelCatalog;
 
@@ -111,35 +119,85 @@ export function ModelsTab() {
     return out;
   }, [data]);
 
+  const modelChoices = (data?.available ?? []).map((m) => ({
+    value: m.id,
+    label: m.label ? `${m.label} — ${m.id}` : m.id,
+  }));
+
   return (
     <>
-      {data && <EffortSection defaultEffort={data.defaultEffort} onChanged={refresh} />}
+      <SettingsGroupBlock title="Defaults">
+        {/* Exactly one model can be the default, so this is one control — not
+            a "Set as default" button repeated on every card in the grid. It
+            lists the whole catalog, so a catalog filter can't hide it. */}
+        <SettingRow
+          label="Default model"
+          description="Used for new chats and any run that doesn't name a model."
+        >
+          <select
+            {...stylex.props(field.select, field.selectChrome, models.rowSelect)}
+            value={data?.default ?? ''}
+            disabled={defaultMut.pending}
+            onChange={(e) => void defaultMut.run(e.target.value)}
+          >
+            {!data?.default && <option value="">—</option>}
+            {(data?.available ?? []).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label || m.id}
+              </option>
+            ))}
+          </select>
+        </SettingRow>
+        {data && <EffortRow defaultEffort={data.defaultEffort} onChanged={refresh} />}
+      </SettingsGroupBlock>
+
+      <SettingsGroupBlock title="Roles" hint="Models for specific jobs">
+        <ConfigKeyRow
+          setting={config.get('workers.model')}
+          label="Sub-agents"
+          description="What run_agents workers and workflow workers run on. A cheaper model suits their reading-heavy work."
+          choices={modelChoices}
+          unsetLabel="Same as the run's model"
+        />
+        <ConfigKeyRow
+          setting={config.get('transcription.model')}
+          label="Transcription"
+          description="Transcribes audio attached in chat. Needs META_API_KEY or GOOGLE_API_KEY for the model you pick. Unset, audio stays a file."
+          mono
+        />
+        <ConfigKeyRow
+          setting={config.get('embedding.model')}
+          label="Embeddings"
+          description="Gemini model for memory, skill and episode search. Needs GOOGLE_API_KEY. Existing vectors keep their old model."
+          mono
+        />
+      </SettingsGroupBlock>
+
       <EndpointsSection
         endpoints={data?.endpoints ?? []}
         providers={data?.providers ?? []}
         usedBy={usedBy}
         onChanged={refresh}
       />
-      <div {...stylex.props(page.section)}>
-        <h2 {...stylex.props(page.sectionTitle)}>
-          Model catalog <span {...stylex.props(page.count)}>{data?.available?.length ?? 0}</span>
-          <span {...stylex.props(page.sectionHint)}>{customCount} custom</span>
-          <span {...stylex.props(settings.sectionActions)}>
-            <button
-              {...stylex.props(btn.base)}
-              title="Diff the catalog against what each provider offers"
-              onClick={() => setSyncOpen(true)}
-            >
-              <SyncIcon size={14} /> Sync
-            </button>
-            <button
-              {...stylex.props(btn.base, btn.primary)}
-              onClick={() => setEditor({mode: 'add'})}
-            >
-              <PlusIcon size={14} /> Add model
-            </button>
-          </span>
-        </h2>
+      <section {...stylex.props(page.section, settings.group)}>
+        <GroupHeading
+          title="Catalog"
+          hint={`${data?.available?.length ?? 0} models · ${customCount} custom`}
+          actions={
+            <>
+              <button
+                {...stylex.props(btn.base)}
+                title="Diff the catalog against what each provider offers"
+                onClick={() => setSyncOpen(true)}
+              >
+                <SyncIcon size={14} /> Sync
+              </button>
+              <button {...stylex.props(btn.base)} onClick={() => setEditor({mode: 'add'})}>
+                <PlusIcon size={14} /> Add model
+              </button>
+            </>
+          }
+        />
 
         <div {...stylex.props(settings.filterRow)}>
           <div {...stylex.props(settings.search)}>
@@ -163,27 +221,6 @@ export function ModelsTab() {
               </option>
             ))}
           </select>
-          {/* Exactly one model can be the default, so this is one control — not
-            a "Set as default" button repeated on every card in the grid. It
-            lists the whole catalog, not just the current filter, so narrowing
-            the grid can never hide the model you are trying to select. */}
-          <label {...stylex.props(models.defaultPicker)}>
-            <span {...stylex.props(page.sectionHint)}>Default</span>
-            <select
-              {...stylex.props(field.select, models.defaultSelect, field.selectChrome)}
-              value={data?.default ?? ''}
-              disabled={defaultMut.pending}
-              onChange={(e) => void defaultMut.run(e.target.value)}
-              title="The model used when a run does not name one"
-            >
-              {!data?.default && <option value="">—</option>}
-              {(data?.available ?? []).map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.id}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
 
         {filtered.length === 0 ? (
@@ -295,13 +332,13 @@ export function ModelsTab() {
           onConfirm={() => deleteTarget && void removeMut.run(deleteTarget.id)}
           onCancel={() => setDeleteTarget(null)}
         />
-      </div>
+      </section>
     </>
   );
 }
 
 /** The effort a chat starts at, for every model that takes one. */
-function EffortSection({
+function EffortRow({
   defaultEffort,
   onChanged,
 }: {
@@ -319,33 +356,24 @@ function EffortSection({
   );
 
   return (
-    <div {...stylex.props(page.section)}>
-      <h2 {...stylex.props(page.sectionTitle)}>
-        Effort
-        <span {...stylex.props(page.sectionHint)}>How hard a model thinks</span>
-      </h2>
-      <label {...stylex.props(effortStyles.row)}>
-        <span {...stylex.props(effortStyles.label)}>Default</span>
-        <select
-          {...stylex.props(field.select, effortStyles.select, field.selectChrome)}
-          value={defaultEffort ?? ''}
-          disabled={save.pending}
-          onChange={(e) => void save.run(e.target.value || null)}
-        >
-          <option value="">Automatic</option>
-          {EFFORT_LEVELS.filter((l) => l !== 'none').map((level) => (
-            <option key={level} value={level}>
-              {effortLabel(level)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <span {...stylex.props(field.hint)}>
-        Applies to every model and run; a pick in the composer overrides it for that conversation.
-        Automatic runs chats at medium and unattended work (automations, board tasks, workflows) at
-        high. Each model runs at the nearest level it takes — set those with Edit on its card below.
-      </span>
-    </div>
+    <SettingRow
+      label="Default effort"
+      description="How hard a model thinks. The composer overrides it per chat. Automatic runs chats at medium and unattended work at high; each model uses the nearest level it takes (set per model in the catalog)."
+    >
+      <select
+        {...stylex.props(field.select, field.selectChrome, models.rowSelect)}
+        value={defaultEffort ?? ''}
+        disabled={save.pending}
+        onChange={(e) => void save.run(e.target.value || null)}
+      >
+        <option value="">Automatic</option>
+        {EFFORT_LEVELS.filter((l) => l !== 'none').map((level) => (
+          <option key={level} value={level}>
+            {effortLabel(level)}
+          </option>
+        ))}
+      </select>
+    </SettingRow>
   );
 }
 
@@ -429,8 +457,6 @@ function ModelEffortsModal({
 }
 
 const effortStyles = stylex.create({
-  row: {display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0},
-  label: {width: 64, flexShrink: 0, fontSize: type.tUi, color: colors.textDim},
   chips: {display: 'flex', flexWrap: 'wrap', gap: 6},
   chip: {
     paddingBlock: 4,
@@ -450,7 +476,6 @@ const effortStyles = stylex.create({
     borderColor: {default: colors.accent, ':hover': colors.accent},
     color: {default: colors.accentContrast, ':hover': colors.accentContrast},
   },
-  select: {flexGrow: 0, flexShrink: 1, flexBasis: 220, minWidth: 0},
   cardRow: {display: 'flex', alignItems: 'center', gap: 8, minWidth: 0},
   cardEdit: {
     marginInlineStart: 'auto',
