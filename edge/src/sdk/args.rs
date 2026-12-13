@@ -100,8 +100,12 @@ pub fn parse_command_line(f: &Function, argv: &[String]) -> Result<Call, String>
                 None => return Err(format!("--{} needs a value", name.replace('_', "-"))),
             },
         };
-        let list = param.is_some_and(|p| p.ty == Ty::OptList);
+        let list = param.is_some_and(|p| matches!(p.ty, Ty::OptList | Ty::List));
         keyword(&mut call, &name, Value::String(value), list)?;
+    }
+    // A required list takes every positional argument.
+    if f.params.first().is_some_and(|p| p.ty == Ty::List) && !call.positional.is_empty() {
+        call.positional = vec![Value::Array(std::mem::take(&mut call.positional))];
     }
     Ok(call)
 }
@@ -234,6 +238,8 @@ fn convert(name: &str, ty: Ty, value: &Value, text: bool) -> Result<Value, Strin
     if text {
         let s = match value {
             Value::String(s) => s.as_str(),
+            // URLs may hold commas: a required list's items are taken whole.
+            Value::Array(items) if ty == Ty::List => return Ok(Value::Array(items.clone())),
             // A repeated list flag.
             Value::Array(items) if ty == Ty::OptList => {
                 let mut out = vec![];
@@ -250,6 +256,8 @@ fn convert(name: &str, ty: Ty, value: &Value, text: bool) -> Result<Value, Strin
             Ty::Float => s.trim().parse::<f64>().map(Value::from).or_else(|_| wrong("a number")),
             Ty::Bool => parse_bool(s).map(Value::Bool).map_or_else(|| wrong("true or false"), Ok),
             Ty::OptList => list_items(s).map(Value::Array).or_else(|_| wrong("a list of strings")),
+            Ty::List if !s.trim_start().starts_with('[') => Ok(Value::Array(vec![Value::String(s.into())])),
+            Ty::List => list_items(s).map(Value::Array).or_else(|_| wrong("a list of strings")),
             Ty::OptDict => match serde_json::from_str::<Value>(s) {
                 Ok(v @ Value::Object(_)) => Ok(v),
                 _ => wrong("a JSON object"),
@@ -267,8 +275,10 @@ fn convert(name: &str, ty: Ty, value: &Value, text: bool) -> Result<Value, Strin
         (Ty::Bool, _) => wrong("true or false"),
         (Ty::StrOrDict, Value::String(_)) => Ok(value.clone()),
         (Ty::StrOrDict, Value::Object(_)) => Ok(Value::String(crate::pyjson::dumps(value))),
-        (Ty::OptList, Value::Array(items)) if items.iter().all(Value::is_string) => Ok(value.clone()),
-        (Ty::OptList, _) => wrong("a list of strings"),
+        (Ty::OptList | Ty::List, Value::Array(items)) if items.iter().all(Value::is_string) => Ok(value.clone()),
+        // `read_many("https://…")`: one string is a list of one.
+        (Ty::List, Value::String(_)) => Ok(Value::Array(vec![value.clone()])),
+        (Ty::OptList | Ty::List, _) => wrong("a list of strings"),
         (Ty::StrOrList, Value::String(_)) => Ok(value.clone()),
         (Ty::StrOrList, Value::Array(items)) => {
             let words: Vec<String> = items.iter().map(|a| shell_quote(&crate::pyjson::py_str(a))).collect();

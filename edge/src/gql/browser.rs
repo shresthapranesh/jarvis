@@ -25,9 +25,9 @@ pub async fn reachable(pool: &SqlitePool, http: &reqwest::Client) -> bool {
     crate::browser::endpoint_live(http, &cdp_url(pool).await).await
 }
 
-/// `browserActivity` (`mutations/browser.py` — change both): a `run`
-/// command's "I am in the browser right now", as a `browser_step` on the
-/// conversation's live run. A worker's run is Python's to append to.
+/// `browserActivity`: a `run` command's "I am in the browser right now"
+/// (`tools/browser.py:page()`), as a `browser_step` on the conversation's
+/// live run.
 #[derive(Default)]
 pub struct BrowserMutation;
 
@@ -49,12 +49,16 @@ impl BrowserMutation {
             return Err("phase must be one of: start, done, error".into());
         }
         let conversation = conversation_id.filter(|c| !c.is_empty()).or_else(|| from.conversation.clone());
-        let Some(run) = super::approval::live_run(ctx.data::<std::sync::Arc<crate::runs::Registry>>()?, conversation.as_deref())
-        else {
-            return Ok(false);
-        };
-        let url = crate::pystr::prefix(&url, 500);
-        run.emit_local("browser_step", &serde_json::json!({"url": url, "phase": phase, "source": "main"}));
-        Ok(true)
+        Ok(announce(ctx.data::<std::sync::Arc<crate::runs::Registry>>()?, conversation.as_deref(), &url, &phase))
     }
+}
+
+/// A `browser_step` on the conversation's live run — the live-view chip —
+/// for a browse by `page()` (through `browserActivity`) or by `jarvis read`
+/// (`research/rung.rs`). False when no run is live: normal, not an error.
+pub fn announce(registry: &crate::runs::Registry, conversation: Option<&str>, url: &str, phase: &str) -> bool {
+    let Some(run) = super::approval::live_run(registry, conversation) else { return false };
+    let url = crate::pystr::prefix(url, 500);
+    run.emit_local("browser_step", &serde_json::json!({"url": url, "phase": phase, "source": "main"}));
+    true
 }

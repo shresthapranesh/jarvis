@@ -20,6 +20,9 @@ use super::jobs;
 pub enum Out {
     Json(Value),
     Text(String),
+    /// `{url: text}` pages: under `call` a JSON object, on the command line
+    /// each text under a `=== <url> ===` line (JSON would escape every newline).
+    Pages(Vec<(String, String)>),
 }
 
 type Done = Result<Out, String>;
@@ -33,6 +36,9 @@ const RUN_PREVIEW: usize = 200;
 
 pub async fn call(name: &str, ctx: &Ctx, b: &Bound) -> Done {
     match name {
+        "search" => web_search(ctx, b).await,
+        "read" => web_read(ctx, b).await,
+        "read_many" => web_read_many(ctx, b).await,
         "list_artifacts" => list_artifacts(ctx, b).await,
         "read_artifact" => read_artifact(ctx, b).await,
         "list_artifact_versions" => list_artifact_versions(ctx, b).await,
@@ -127,6 +133,46 @@ fn rows(data: &Value) -> Vec<Value> {
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
+}
+
+// ── The web ─────────────────────────────────────────────────────────────────
+
+/// Searches try up to three providers, 20 s each.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// A read may download, extract, drive the browser — and wait on a human
+/// clearing a challenge there, as long as any approval waits.
+fn read_timeout() -> Duration {
+    super::gate_timeout() + Duration::from_secs(300)
+}
+
+async fn web_search(ctx: &Ctx, b: &Bound) -> Done {
+    let q = "query($q: String!, $n: Int!) { webSearch(query: $q, maxResults: $n) { title url snippet } }";
+    let data = ctx.api.query_for(q, json!({"q": b.value("query"), "n": b.int("max_results")}), SEARCH_TIMEOUT).await?;
+    Ok(Out::Json(data["webSearch"].clone()))
+}
+
+fn read_args(b: &Bound) -> Value {
+    json!({"m": b.int("max_chars"), "o": b.int("offset"), "b": b.bool("browser"), "f": b.bool("fresh")})
+}
+
+async fn web_read(ctx: &Ctx, b: &Bound) -> Done {
+    let q = "mutation($u: String!, $m: Int!, $o: Int!, $b: Boolean!, $f: Boolean!) { \
+             webRead(url: $u, maxChars: $m, offset: $o, browser: $b, fresh: $f) }";
+    let mut vars = read_args(b);
+    vars["u"] = b.value("url").clone();
+    let data = ctx.api.query_for(q, vars, read_timeout()).await?;
+    Ok(Out::Text(text(&data["webRead"]).to_string()))
+}
+
+async fn web_read_many(ctx: &Ctx, b: &Bound) -> Done {
+    let q = "mutation($u: [String!]!, $m: Int!, $o: Int!, $b: Boolean!, $f: Boolean!) { \
+             webReadMany(urls: $u, maxChars: $m, offset: $o, browser: $b, fresh: $f) { url text } }";
+    let mut vars = read_args(b);
+    vars["u"] = b.value("urls").clone();
+    let data = ctx.api.query_for(q, vars, read_timeout()).await?;
+    let pages = rows(&data["webReadMany"]).iter().map(|p| (text(&p["url"]).to_string(), text(&p["text"]).to_string())).collect();
+    Ok(Out::Pages(pages))
 }
 
 // ── Artifacts ───────────────────────────────────────────────────────────────

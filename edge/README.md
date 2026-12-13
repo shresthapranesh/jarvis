@@ -200,7 +200,8 @@ between calls — state lives in files. It replaced the per-conversation
   (`<workspace>/out`, made), `WORK_DIR` / `DATABASE_URL` / `ARTIFACTS_DIR`
   made absolute (`Config::command_env` — the command doesn't run where the
   server started), `PYTHONPATH` = the checkout and its `tools/` (so
-  `from tools.research import …` and `import jarvis`, `tools/jarvis.py`),
+  `from tools.browser import page`, `from tools.research import …` and
+  `import jarvis`, `tools/jarvis.py`),
   `PYTHONUNBUFFERED=1`, `MPLBACKEND=Agg`, and on `PATH` first
   `$WORK_DIR/bin` (the `jarvis` link, `link_cli`), then the venv's `bin` when
   the interpreter (`JARVIS_PYTHON`, else the older
@@ -656,12 +657,60 @@ puts that directory first on a command's `PATH`.
   destructive mutations (`approval::gate_action`).
 - **jobs** (`jobs.rs`): local process management — `sh -c` under `setsid`,
   `$WORK_DIR/jobs/<id>.json|.log|.exit`; nothing goes through the API.
+- **web** (`search`, `read`, `read_many`): bodies are the server's
+  (below); `jarvis read URL URL …` is `read_many`, printed as `=== <url> ===`
+  sections (JSON under `call`). These calls wait as long as a browser
+  challenge may (the gate timeout + 5 minutes), not the client's usual 30 s.
 - Tested in `edge/tests/sdk.rs` (the wrapper in `tests/test_sdk_wrapper.py`).
+
+## The web (`src/research/`)
+
+What `tools/research.py` was (`PYTHON_EXIT.md`, phase 3), in the server so
+every script shares one cache and one browser: `webSearch`, `webRead`,
+`webReadMany` (`gql/research.rs`), for `jarvis search` / `jarvis read`.
+
+- **search** (`search.rs`): Tavily (`TAVILY_API_KEY`), Brave
+  (`BRAVE_API_KEY`) — read from the server's environment per call — then
+  DuckDuckGo's HTML page (`scraper`; best-effort, its bot check reported as a
+  refusal). The first with results wins; else every provider's reason.
+  `JARVIS_TAVILY_URL` / `JARVIS_BRAVE_URL` / `JARVIS_DDG_URL` move them
+  (tests).
+- **read** (`mod.rs`, `fetch.rs`): goes by the content type, else the URL's
+  extension, else the first bytes. HTML → main text (`extract.rs`), and the
+  browser rung below 400 characters; PDF → `[page n of N]` sections; text,
+  JSON, CSV, XML as they are (decoded by their charset); any other binary one
+  line. Streamed and capped: 10 MB text (read up to it, said), 40 MB PDF
+  (refused), a 1 KB sniff for binaries, 25 s for a body. A read never fails:
+  a failure is the text, each rung's error one line of ≤ 160 chars, plus how
+  to get past a block.
+- **Extraction** (`extract.rs`) runs in a child, `jarvis-edge extract html
+  [--url U]` / `extract pdf` (stdin → stdout): the release build aborts on a
+  panic, a big PDF can take 200 MB, and a deadline (30 s HTML, 20 s PDF —
+  the pages so far are kept) kills it. HTML: the `trafilatura` crate's
+  extraction (recall-favouring, with fallbacks), its HTML walked into lines
+  (`render`). PDF: `pdf-extract`, page by page, one bad page left empty.
+- **The cache** (`cache.rs`): full texts in memory by URL — 15 minutes, 32
+  entries, 16 M chars, least recently used first; failures and binary notes
+  aren't kept; a `browser` read takes only browser-made text; `fresh` skips
+  it. `max_chars` / `offset` windows re-slice it (`window`).
+- **The browser rung** (`rung.rs`): `browser::ensure_running`, a CDP
+  connection per read on the agent's tab (`browser::agent_tab`, the live
+  view's too), navigate (DOMContentLoaded, 30 s), settle 1.5 s, the HTML. A
+  short page that reads as a challenge goes to a human: an `Approval` row
+  (`sdk:browser_challenge`) on the caller's conversation, `approval_request`
+  on its run, waited on for the gate timeout, then the page read again;
+  nothing to ask without a conversation. `browser_step` start/done/error on
+  the conversation's run once the browser is in hand. One read drives the
+  browser at a time (`read_many` runs six fetches at once, not six tabs).
+- Tested in `edge/tests/web.rs` (a local site, fake providers, DuckDuckGo
+  fixtures, a fake DevTools browser).
 
 ## What stays in Python
 
-What the agent's `run` commands import: `tools/research.py` and
-`tools/browser.py` (the web and the browser, moving to Rust next —
-`PYTHON_EXIT.md`), and `import jarvis` (`tools/sdk.py`, through
-`tools/jarvis.py`): `jarvis.<function>(…)` runs `jarvis call` and returns
-its parsed JSON — a wrong call raises `TypeError`, a failure `JarvisError`.
+What the agent's `run` commands import: `tools/browser.py` (`page()`,
+Playwright's sync API on the persistent browser — moving to Rust next,
+`PYTHON_EXIT.md`), and two wrappers over the `jarvis` command: `import
+jarvis` (`tools/sdk.py`, through `tools/jarvis.py`) — `jarvis.<function>(…)`
+runs `jarvis call` and returns its parsed JSON, a wrong call raising
+`TypeError`, a failure `JarvisError` — and `tools/research.py` (`search`,
+`read`, `read_many` → `jarvis call search|read|read_many`).

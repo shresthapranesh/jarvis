@@ -324,7 +324,7 @@ fn mcp_servers(s: &crate::mcp::Snapshot) -> Option<Segment> {
 
 const BROWSER: &str = "## Live browser\n\nA real Chromium with a persistent, logged-in profile is running and attached \
 over CDP. It is the way past sites that block automation, and the only way to click, scroll, or fill a form.\n\n\
-- `read(url, browser=True)` — one-shot read of a page through it.\n\
+- `jarvis read <url> --browser` — one-shot read of a page through it.\n\
 - Drive it from a Python script with Playwright's sync API:\n  \
 ```python\n  \
 from tools.browser import page\n  \

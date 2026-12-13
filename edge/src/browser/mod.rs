@@ -2,8 +2,9 @@
 //! one when nothing listens there (`tools/browser.py`'s "Reaching the
 //! browser", which the agent's scripts run — change both), and the live view of it (`screencast.rs`, `ws.rs`).
 //!
-//! The browser is its own process. The agent's scripts drive it through Playwright;
-//! the edge only finds it, starts it, and watches it.
+//! The browser is its own process. The agent's scripts drive it through
+//! Playwright; the edge finds it, starts it, watches it, and reads pages in
+//! it for `jarvis read` (`research/rung.rs`) — all on the same tab.
 
 pub mod cdp;
 pub mod screencast;
@@ -110,6 +111,34 @@ fn expanduser(path: &str) -> PathBuf {
         (Some(rest), Ok(home)) => PathBuf::from(home).join(rest),
         _ if path == "~" => std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(path)),
         _ => PathBuf::from(path),
+    }
+}
+
+/// The agent's tab — `ctx.pages[0] if ctx.pages else ctx.new_page()`, the
+/// first page `Target.setAutoAttach` reports — attached on `cdp`: its session.
+pub async fn agent_tab(
+    cdp: &cdp::Cdp,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<cdp::Event>,
+) -> Result<String, String> {
+    // Every existing target is reported before the reply, in Playwright's order.
+    cdp.call(None, "Target.setAutoAttach", serde_json::json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}))
+        .await?;
+    let mut session = None;
+    while let Ok(ev) = events.try_recv() {
+        if session.is_none() && ev.method == "Target.attachedToTarget" && ev.params["targetInfo"]["type"] == "page" {
+            session = ev.params["sessionId"].as_str().map(str::to_string);
+        }
+    }
+    if let Some(session) = session {
+        return Ok(session);
+    }
+    let created = cdp.call(None, "Target.createTarget", serde_json::json!({"url": "about:blank"})).await?;
+    let target = created["targetId"].clone();
+    loop {
+        let ev = events.recv().await.ok_or("the browser connection closed")?;
+        if ev.method == "Target.attachedToTarget" && ev.params["targetInfo"]["targetId"] == target {
+            return Ok(ev.params["sessionId"].as_str().unwrap_or_default().to_string());
+        }
     }
 }
 

@@ -79,7 +79,7 @@ async fn help_lists_what_is_switched_on() {
     let edge = serving().await;
     let all = jarvis(&edge, &[], &["help"]);
     assert_eq!(all.code, 0, "{}", all.stderr);
-    for category in ["artifacts", "conversations", "automations", "board", "workflows", "skills", "memory", "mcp", "jobs"] {
+    for category in ["web", "artifacts", "conversations", "automations", "board", "workflows", "skills", "memory", "mcp", "jobs"] {
         assert!(all.stdout.contains(&format!("\n  {category:<14}")), "{category}: {}", all.stdout);
     }
     let jobs = jarvis(&edge, &[], &["help", "jobs"]).stdout;
@@ -98,7 +98,7 @@ async fn help_lists_what_is_switched_on() {
     assert!(jobs.contains("jarvis.stop_job(") && !jobs.contains("jarvis.list_jobs("), "{jobs}");
     assert_eq!(
         jarvis(&edge, &[], &["help", "nope"]).stdout,
-        "Unknown category 'nope'. Available: artifacts, conversations, automations, board, workflows, skills, memory, mcp, jobs"
+        "Unknown category 'nope'. Available: web, artifacts, conversations, automations, board, workflows, skills, memory, mcp, jobs"
     );
 }
 

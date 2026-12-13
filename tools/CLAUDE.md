@@ -23,14 +23,12 @@ Everything else is the `jarvis` command (`edge/src/sdk/`, the server binary unde
 - Tests: `edge/tests/sdk.rs`; `sdk.py` needs nothing per function.
 
 ## Web vs browser
-- `research.py` is the **web**: `search()` (Tavily/Brave, ddgs fallback), `read(url)` and `read_many(urls)`. `browser.py` is the **browser**: one persistent headed Chromium reached over CDP. research may import browser, never the reverse.
-- `read()` goes by the response's content type (else the URL's extension, else the first bytes). HTML has two rungs: httpx + trafilatura, then the real browser (`browser=True` goes straight there). There is deliberately no headless rung, and `read()` must not import Playwright (a test pins this). No `playwright install` needed.
-- A PDF is text page by page via pypdf, imported inside the function (as trafilatura is) so importing `tools.research` stays cheap — a test pins that too. Text/JSON/CSV/XML come back as they are; any other binary is one line (type, size). None of these escalate to the browser. Downloads are streamed and capped: 10 MB for text/HTML (read up to it), 40 MB for PDFs (refused past it), a 1 KB sniff for binaries.
-- Extracted full text is cached on disk by URL (`$WORK_DIR/cache/read/`, a file per URL: 15 min, 32 entries, 16 M chars; failures and binary notes aren't cached; `browser=True` uses only browser-made text; `fresh=True` bypasses), so `max_chars`/`offset` windows re-slice it without a fetch — in the same script or the next. Written to a temporary name and renamed, so concurrent processes see an entry whole or not at all; tests point `_cache_root` at their own directory.
-- `read_many` runs `read` on ≤ 6 threads, failures as their message. The browser rung is behind `_BROWSER_LOCK` — one shared browser, one tab driven at a time within a process. `read.many` is the same function.
+- The **web** is the `jarvis` command's: `jarvis search "q"`, `jarvis read URL [--max-chars N] [--offset N] [--browser] [--fresh]`, `jarvis read URL URL …` (read_many) — run in the server (`edge/src/research/`; README "The web"): Tavily/Brave/DuckDuckGo, fetch by content type, the `trafilatura` crate and `pdf-extract` in a child process, an in-memory cache (15 min) the windows re-slice, the browser rung with the challenge hand-off. Tested in `edge/tests/web.rs`.
+- `research.py` is a thin wrapper over it (`search`, `read`, `read_many` → `jarvis call …`, via `sdk.py`; `read.many`, `js=` kept) — standard library only, so importing it is cheap (`tests/test_research_wrapper.py`). No `trafilatura`, `pypdf` or `ddgs` in Python any more.
+- `browser.py` is the **browser** for scripts: `page()`, one persistent headed Chromium reached over CDP. It knows nothing about reading pages; the two don't import each other.
 - The browser is its own process both the server and the agent's scripts attach to; its dedicated profile is required (Chromium refuses remote debugging on the default profile) and is the containment boundary.
-- Scripts drive it with `with page() as tab:` — Playwright's sync API (a `run` command has no event loop); `page()` announces start/done/error for the live-view chip as `fetch()` does. The tab outlives the script.
-- Challenge pages park on an `Approval` row for the human to clear in the visible window; skipped when there's no conversation.
+- Scripts drive it with `with page() as tab:` — Playwright's sync API (a `run` command has no event loop); `page()` announces start/done/error for the live-view chip (`browserActivity`), as the server's browser rung does. The tab outlives the script.
+- A `jarvis read` that meets a challenge page parks on an `Approval` row for the human to clear in the visible window; skipped when there's no conversation.
 - Config: `browser.cdp_url`, `browser.executable`, `browser.profile_dir` (or `JARVIS_BROWSER_*`). Never `chromium.launch()`.
 - `browser.close()` on a CDP-attached browser disconnects, it doesn't quit — the persistent profile relies on that.
 

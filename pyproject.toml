@@ -5,13 +5,10 @@ description = "What the jarvis agent's Python imports: the jarvis SDK, web and b
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "ddgs~=9.14",
     "httpx~=0.28",
     "numpy>=2.3",
     "pandas>=3.0",
     "playwright~=1.58",
-    "pypdf>=7.1.0",
-    "trafilatura>=2.1.0",
     "yfinance~=1.3",
 ]
 

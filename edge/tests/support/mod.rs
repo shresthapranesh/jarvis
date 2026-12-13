@@ -26,8 +26,9 @@ pub const MODEL: &str = "ollama:fake";
 /// How rows are stamped, as SQLAlchemy stored a datetime.
 const NOW: &str = "2026-10-04 00:00:00.000000";
 
-/// No bot connects and no model call leaves the machine, unless a test says so.
-const SCRUBBED: [&str; 10] = [
+/// No bot connects and no model or search call leaves the machine, unless a
+/// test says so.
+const SCRUBBED: [&str; 12] = [
     "ARTIFACTS_DIR",
     "TELEGRAM_BOT_TOKEN",
     "DISCORD_BOT_TOKEN",
@@ -38,6 +39,8 @@ const SCRUBBED: [&str; 10] = [
     "OPENROUTER_API_KEY",
     "META_API_KEY",
     "OLLAMA_HOST",
+    "TAVILY_API_KEY",
+    "BRAVE_API_KEY",
 ];
 
 fn free_port() -> u16 {
@@ -252,8 +255,9 @@ impl Edge {
             .env("JARVIS_RUN_JOBS", "1")
             .env("OLLAMA_HOST", &model.url)
             .env("JARVIS_APP_DIR", Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
-            // No browser to find.
+            // No browser to find, and none to launch.
             .env("JARVIS_BROWSER_CDP_URL", format!("http://127.0.0.1:{}", free_port()))
+            .env("JARVIS_BROWSER_EXECUTABLE", "/nonexistent/jarvis-test-browser")
             .envs(self.env.iter().map(|(name, value)| (name.as_str(), value.as_str())))
             .stdin(Stdio::null())
             .spawn()

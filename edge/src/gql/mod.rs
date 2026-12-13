@@ -18,6 +18,7 @@ pub mod models;
 pub mod node;
 pub mod project;
 pub mod recall;
+pub mod research;
 pub mod router;
 pub mod runs;
 pub mod settings;
@@ -52,6 +53,7 @@ pub struct Query(
     mcp::McpQuery,
     browser::BrowserQuery,
     recall::RecallQuery,
+    research::ResearchQuery,
     approval::ApprovalQuery,
     node::NodeQuery,
 );
@@ -71,6 +73,7 @@ pub struct Mutation(
     tools::ToolPolicyMutation,
     mcp::McpMutation,
     browser::BrowserMutation,
+    research::ResearchMutation,
     memory::MemoryMutation,
     runs::RunMutation,
     start::StartMutation,
@@ -100,10 +103,16 @@ pub struct RequestFrom {
     pub conversation: Option<String>,
 }
 
-pub fn build(pool: SqlitePool, data: EdgeData, runs: Arc<crate::runs::Registry>) -> EdgeSchema {
+pub fn build(
+    pool: SqlitePool,
+    data: EdgeData,
+    runs: Arc<crate::runs::Registry>,
+    research: Arc<crate::research::Research>,
+) -> EdgeSchema {
     Schema::build(Query::default(), Mutation::default(), runs::RunSubscription)
         .data(pool)
         .data(data)
         .data(runs)
+        .data(research)
         .finish()
 }

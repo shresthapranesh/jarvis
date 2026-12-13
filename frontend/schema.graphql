@@ -715,6 +715,16 @@ type Mutation {
 	Whether it reached a run; false (no live run) is normal, not an error.
 	"""
 	browserActivity(url: String!, phase: String! = "start", conversationId: String): Boolean!
+	"""
+	A URL's text — a page's main content, a PDF's pages, a text body as
+	it is — `maxChars` of it from `offset`. Never fails: a page that
+	can't be read answers with why.
+	"""
+	webRead(url: String!, maxChars: Int! = 12000, offset: Int! = 0, browser: Boolean! = false, fresh: Boolean! = false): String!
+	"""
+	`webRead` for several URLs at once (repeats dropped), in their order.
+	"""
+	webReadMany(urls: [String!]!, maxChars: Int! = 12000, offset: Int! = 0, browser: Boolean! = false, fresh: Boolean! = false): [WebPage!]!
 	addMemory(text: String!, kind: String! = "fact", topic: String): MemoryItem!
 	updateMemoryItem(id: String!, text: String!, kind: String, topic: String): MemoryItem!
 	sortMemoryTopics(model: String): String!
@@ -974,6 +984,11 @@ type Query {
 	caller's own conversation) and incognito conversations are left out.
 	"""
 	searchConversations(query: String!, projectId: String, surface: String = "web", limit: Int! = 8, excludeId: String): [ConversationHit!]!
+	"""
+	Web search: Tavily or Brave with a key in the server's environment,
+	else DuckDuckGo. Fails with every provider's reason when none answers.
+	"""
+	webSearch(query: String!, maxResults: Int! = 8): [WebSearchResult!]!
 	"""
 	Where a `requestToolApproval` request stands — what the `jarvis` CLI
 	polls while a gated call waits. Null when there is no such request.
@@ -1316,6 +1331,20 @@ A file staged by `POST /uploads`, sent with the turn.
 """
 input UploadReferenceInput {
 	uploadId: String!
+}
+
+type WebPage {
+	url: String!
+	"""
+	The window of its text, or the message saying why there is none.
+	"""
+	text: String!
+}
+
+type WebSearchResult {
+	title: String!
+	url: String!
+	snippet: String!
 }
 
 """

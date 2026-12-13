@@ -19,6 +19,9 @@ pub enum Ty {
     StrOrDict,
     /// `list[str] | None`.
     OptList,
+    /// `list[str]`, required: on the command line, every positional
+    /// argument (`jarvis read-many URL URL …`).
+    List,
     /// `str | list[str]`: a list is a command's arguments, quoted for the shell.
     StrOrList,
     /// `dict | None`.
@@ -37,6 +40,7 @@ impl Ty {
             Ty::Bool => "bool",
             Ty::StrOrDict => "str | dict",
             Ty::OptList => "list[str] | None",
+            Ty::List => "list[str]",
             Ty::StrOrList => "str | list[str]",
             Ty::OptDict => "dict | None",
         }
@@ -126,6 +130,7 @@ impl Function {
         for p in self.params {
             let flag = p.name.replace('_', "-");
             let arg = match p.default {
+                Def::Required if p.ty == Ty::List => format!("{} …", p.name.trim_end_matches('s').to_uppercase()),
                 Def::Required => p.name.to_uppercase(),
                 Def::Bool(false) => format!("[--{flag}]"),
                 Def::Bool(true) => format!("[--no-{flag}]"),
@@ -180,6 +185,7 @@ pub fn field_type(function: &str, field: &str) -> Option<Ty> {
 }
 
 pub const CATEGORIES: &[(&str, &str)] = &[
+    ("web", "search the web; read pages, PDFs and text files (`jarvis search`, `jarvis read`)"),
     ("artifacts", "read/list saved deliverables (write_artifact stays a tool)"),
     ("conversations", "search and re-read past chats (in a project, its other conversations), message another one"),
     ("automations", "scheduled or on-demand tasks (cron, code, webhook, monitor)"),
@@ -192,6 +198,72 @@ pub const CATEGORIES: &[(&str, &str)] = &[
 ];
 
 pub const FUNCTIONS: &[Function] = &[
+    Function {
+        name: "search",
+        category: "web",
+        verb: "search",
+        params: &[
+            Param { name: "query", ty: Ty::Str, default: Def::Required },
+            Param { name: "max_results", ty: Ty::Int, default: Def::Int(8) }
+        ],
+        rest: None,
+        returns: "list[dict]",
+        doc: r#"Web search. Returns [{title, url, snippet}, ...] — leads, not answers.
+
+Uses Tavily or Brave when an API key is configured (TAVILY_API_KEY /
+BRAVE_API_KEY in the server's environment), otherwise DuckDuckGo. Snippets
+are teasers: read the promising results — several at once with
+`jarvis read URL URL …` — before drawing conclusions."#,
+    },
+    Function {
+        name: "read",
+        category: "web",
+        verb: "read",
+        params: &[
+            Param { name: "url", ty: Ty::Str, default: Def::Required },
+            Param { name: "max_chars", ty: Ty::Int, default: Def::Int(12000) },
+            Param { name: "browser", ty: Ty::Bool, default: Def::Bool(false) },
+            Param { name: "offset", ty: Ty::Int, default: Def::Int(0) },
+            Param { name: "fresh", ty: Ty::Bool, default: Def::Bool(false) }
+        ],
+        rest: None,
+        returns: "str",
+        doc: r#"Fetch a URL and return its text: a web page's main content (markup/nav/ads
+stripped), a PDF's text page by page, a text/JSON/CSV/XML body as it is.
+Any other file (image, zip, Office…) comes back as one line naming its type
+and size — download those yourself (`curl -L -o <file> <url>`).
+
+A web page has two rungs: a plain HTTP fetch, then the persistent real
+browser when that comes back empty — which is what gets past sites that
+refuse automation and what renders a client-side page. `--browser` skips
+straight to it, worth naming when a site is known to block.
+
+Returns max_chars from `offset`, with an explicit marker saying what is
+left. The full text is kept for 15 minutes, so a larger max_chars or the
+next offset costs no fetch; `--fresh` fetches again. Several URLs at once:
+`jarvis read URL URL …` (read_many)."#,
+    },
+    Function {
+        name: "read_many",
+        category: "web",
+        verb: "read-many",
+        params: &[
+            Param { name: "urls", ty: Ty::List, default: Def::Required },
+            Param { name: "max_chars", ty: Ty::Int, default: Def::Int(12000) },
+            Param { name: "browser", ty: Ty::Bool, default: Def::Bool(false) },
+            Param { name: "offset", ty: Ty::Int, default: Def::Int(0) },
+            Param { name: "fresh", ty: Ty::Bool, default: Def::Bool(false) }
+        ],
+        rest: None,
+        returns: "dict[str, str]",
+        doc: r#"read several URLs at once → {url: text}, in the order given.
+
+Also `jarvis read URL URL …`. Each value is what read(url, ...) would
+return; a URL that fails gets its failure message, never an error, so one
+bad link costs only its own entry. Plain fetches run in parallel (six at a
+time); pages that need the real browser take turns in it. On the command
+line each page is printed under a `=== <url> ===` line."#,
+    },
     Function {
         name: "list_artifacts",
         category: "artifacts",

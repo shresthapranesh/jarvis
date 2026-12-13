@@ -146,28 +146,7 @@ fn detach(cast: Option<Cast>) {
 /// The tab, as `ctx.pages[0] if ctx.pages else ctx.new_page()` finds it, with
 /// its page events on and the cast started: (session, main frame, url).
 async fn start(cdp: &Cdp, events: &mut mpsc::UnboundedReceiver<Event>) -> Result<(String, String, String), String> {
-    // Every existing target is reported before the reply, in Playwright's order.
-    cdp.call(None, "Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}))
-        .await?;
-    let mut session = None;
-    while let Ok(ev) = events.try_recv() {
-        if session.is_none() && ev.method == "Target.attachedToTarget" && ev.params["targetInfo"]["type"] == "page" {
-            session = ev.params["sessionId"].as_str().map(str::to_string);
-        }
-    }
-    let session = match session {
-        Some(s) => s,
-        None => {
-            let created = cdp.call(None, "Target.createTarget", json!({"url": "about:blank"})).await?;
-            let target = created["targetId"].clone();
-            loop {
-                let ev = events.recv().await.ok_or("the browser connection closed")?;
-                if ev.method == "Target.attachedToTarget" && ev.params["targetInfo"]["targetId"] == target {
-                    break ev.params["sessionId"].as_str().unwrap_or_default().to_string();
-                }
-            }
-        }
-    };
+    let session = super::agent_tab(cdp, events).await?;
     let page = Some(session.as_str());
     cdp.call(page, "Page.enable", json!({})).await?;
     let tree = cdp.call(page, "Page.getFrameTree", json!({})).await?;
