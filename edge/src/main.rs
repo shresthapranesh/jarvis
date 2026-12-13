@@ -24,6 +24,7 @@ mod mimetypes;
 mod notify;
 mod pyjson;
 mod pystr;
+mod research;
 mod rest;
 mod runs;
 mod schedule;
@@ -87,6 +88,11 @@ fn main() {
     if rest.first().is_some_and(|a| a == "sdk") {
         sdk::main(rest[1..].to_vec());
     }
+    // `jarvis-edge extract html|pdf`: the server's page and PDF extraction,
+    // run in a child of its own (`research/extract.rs`).
+    if rest.first().is_some_and(|a| a == "extract") {
+        research::extract::child(&rest[1..]);
+    }
     let mode = if std::env::args().any(|a| HOOKS.contains(&a.as_str())) { cli::Mode::Serve } else { cli::parse() };
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("the tokio runtime");
@@ -106,7 +112,13 @@ fn bare_schema(pool: sqlx::SqlitePool, runs: Arc<runs::Registry>) -> gql::EdgeSc
         scheduler: schedule::Scheduler::new(pool.clone(), runs.clone(), chrono_tz::Tz::UTC),
         mcp: mcp::Mcp::new(pool.clone(), Default::default()),
     };
-    gql::build(pool, data, runs)
+    let research = research::Research::new(research::rung::Browser {
+        pool: pool.clone(),
+        http: reqwest::Client::new(),
+        work_dir: Default::default(),
+        registry: runs.clone(),
+    });
+    gql::build(pool, data, runs, research)
 }
 
 /// `--replay-events`: for each stdin line, `{"id", "kind", "events",
@@ -297,7 +309,13 @@ async fn serve() {
         scheduler: scheduler.clone(),
         mcp: mcp.clone(),
     };
-    let schema = gql::build(pool.clone(), data, runs.clone());
+    let research = research::Research::new(research::rung::Browser {
+        pool: pool.clone(),
+        http: http.clone(),
+        work_dir: config.work_dir.clone(),
+        registry: runs.clone(),
+    });
+    let schema = gql::build(pool.clone(), data, runs.clone(), research);
     tokio::spawn(scheduler.clone().run());
     tokio::spawn(sweep_pending_runs(runs.clone(), pool.clone()));
 

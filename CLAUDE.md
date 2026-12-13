@@ -9,12 +9,12 @@ Deeper notes live next to the code and load when you work there:
 ## Architecture
 
 - **The server is Rust** (`edge/`, axum) — moved off Python so jarvis runs on old, low-RAM hardware. One process on :8000: GraphQL (queries/mutations over HTTP POST `/graphql`, live streams over `graphql-ws` subscriptions on the same path), REST only for what GraphQL can't carry (binary download, `/ws/browser`, log tailing, health), the agent loop, the scheduler, the bots, MCP, and the SPA. Frontend is React 19 + Relay.
-- **The agent works through `run`** — one stateless shell command per call in the conversation's workspace (`$WORK_DIR/workspaces/<id>/`, files are its state). Platform work is the `jarvis` command (`edge/src/sdk/`: the server binary invoked as `jarvis`, linked onto the command's `PATH`), which goes through the server's GraphQL. **Python is what those commands import**: `from tools.research import …` (web, browser) and `import jarvis` (`tools/sdk.py`, a thin wrapper that runs the command).
+- **The agent works through `run`** — one stateless shell command per call in the conversation's workspace (`$WORK_DIR/workspaces/<id>/`, files are its state). Platform work and the web are the `jarvis` command (`edge/src/sdk/`: the server binary invoked as `jarvis`, linked onto the command's `PATH`), which goes through the server's GraphQL — `jarvis search` / `jarvis read` run in the server (`edge/src/research/`). **Python is what those commands import**: `from tools.browser import page` (driving the browser), and thin wrappers that run the command — `import jarvis` (`tools/sdk.py`), `from tools.research import search, read, read_many`.
 - **Long-running work goes through a durable SQLite job queue**, never a bare spawned task: a trigger writes the `jobs` row, the agent loop (`edge/src/agent/queue.rs`) claims it. `job.id == task_id` is the single cancellation key.
 
 ```
 edge/            the server and CLI (Rust) — see edge/README.md
-tools/           sdk.py (`import jarvis`, a wrapper over the `jarvis` command), research.py / browser.py (web + browser)
+tools/           sdk.py (`import jarvis`) and research.py — wrappers over the `jarvis` command; browser.py (`page()`)
 frontend/        React + TanStack Router + Relay + StyleX + Vite
 tests/           pytest; tests/test_edge_*.py drive the binary against Python's recorded answers
 ```

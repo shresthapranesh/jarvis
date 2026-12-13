@@ -179,6 +179,10 @@ async fn run(args: Vec<String>) -> i32 {
                     // One JSON value on one line, whatever it is: what the Python wrapper parses.
                     Out::Text(t) => Out::Text(Value::String(t).to_string()),
                     Out::Json(v) => Out::Text(v.to_string()),
+                    Out::Pages(pages) => {
+                        let object: Map<String, Value> = pages.into_iter().map(|(u, t)| (u, Value::String(t))).collect();
+                        Out::Text(Value::Object(object).to_string())
+                    }
                 }),
                 Err(problem) => Err(Fail::Usage(args::usage(f, &problem))),
             },
@@ -218,6 +222,11 @@ async fn run(args: Vec<String>) -> i32 {
             let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&value).unwrap_or_default());
             0
         }
+        Ok(Out::Pages(pages)) => {
+            let shown: Vec<String> = pages.iter().map(|(url, text)| format!("=== {url} ===\n{text}")).collect();
+            let _ = writeln!(stdout, "{}", shown.join("\n\n"));
+            0
+        }
         Err(Fail::Usage(message)) => {
             eprintln!("{message}");
             2
@@ -233,6 +242,11 @@ async fn command_line(ctx: &mut Ctx, f: &'static Function, argv: &[String]) -> R
     if argv.iter().any(|a| a == "--help" || a == "-h") {
         return Ok(Out::Text(entry(f)));
     }
+    // `jarvis read URL URL …` is read_many.
+    let f = match args::parse_command_line(f, argv) {
+        Ok(call) if f.name == "read" && call.positional.len() > 1 => catalog::by_name("read_many").expect("read_many"),
+        _ => f,
+    };
     match args::parse_command_line(f, argv) {
         Ok(call) => execute(ctx, f, call).await,
         Err(problem) => Err(Fail::Usage(args::usage(f, &problem))),

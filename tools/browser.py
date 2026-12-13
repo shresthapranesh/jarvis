@@ -1,22 +1,17 @@
-"""A real, persistent Chromium the agent can borrow — the only browser rung.
+"""A real, persistent Chromium the agent's scripts can drive — `page()`.
 
-`tools/research.py:read()` climbs two rungs: a plain httpx fetch, then this.
-There used to be a headless Chromium in between; it was removed because it
-answered the same question worse. A page that a plain fetch cannot read is
-either client-side rendered or refusing automation, and headless handles the
-first while being the *cause* of the second — a blank profile with no history
-and a fingerprint that says bot. This rung is a browser started the way a
-person starts one: headed, with a profile that keeps its cookies between runs,
-which answers both cases at once. Dropping it also means Playwright needs no
-downloaded browsers at all: `connect_over_cdp` speaks to one you already have.
+`jarvis read` (the server's `edge/src/research/`) reads pages in this same
+browser as its second rung, over the server's own CDP client; this module is
+only for scripts that drive it themselves: `with page() as tab:`, Playwright's
+sync API attached over CDP. The browser is started the way a person starts
+one: headed, with a profile that keeps its cookies between runs. Playwright
+needs no downloaded browsers: `connect_over_cdp` speaks to one you already have.
 
-**The browser is owned by neither process.** `read()` runs in the agent's
-script (a `run` command, `edge/src/shell/`), while the approval gate and the
-event stream live in the server; scripts are short-lived, one per call. A
-browser owned by either side would be wrong — one Chrome per script, or a new
-transport so the other side can reach it. Attaching over CDP sidesteps the
-split entirely: the browser is a third process both sides can dial, its
-profile outlives every script, and a login done once is still there next week.
+**The browser is owned by neither process.** The server reads pages in it and
+streams it to the live view; a script (a `run` command, `edge/src/shell/`)
+drives it for a moment. Attaching over CDP sidesteps the split: the browser is
+a third process both sides can dial, its profile outlives every script, and a
+login done once is still there next week.
 
 **Any Chromium, not just Chrome.** Attaching is browser-agnostic by
 construction — CDP is a protocol, and `connect_over_cdp` cannot tell what is
@@ -55,9 +50,6 @@ DEFAULT_CDP_URL = "http://127.0.0.1:9222"
 
 _PROBE_TIMEOUT = 1.0        # per liveness poll against /json/version
 _LAUNCH_TIMEOUT = 25.0      # how long a cold browser gets to open its port
-_PAGE_TIMEOUT = 30_000      # ms, per navigation
-_SETTLE_MS = 1_500          # give client-side rendering a beat before reading the DOM
-_MAX_CHALLENGE_BODY = 1_500  # a real page has more text on it than an interstitial
 
 # Preference order for the launch path only. Chrome leads because it is the
 # most common, not because anything depends on it — set `browser.executable`
@@ -80,22 +72,6 @@ _CANDIDATES: dict[str, tuple[str, ...]] = {
         "microsoft-edge-stable",
     ),
 }
-
-# Substrings that mean "a human has to look at this", matched lowercased
-# against the title and body. Deliberately short: a false negative costs the
-# agent concluding a site is empty, which is the worse error.
-_CHALLENGE_MARKERS = (
-    "verify you are human",
-    "checking your browser",
-    "are you a robot",
-    "unusual traffic",
-    "captcha",
-    "cf-challenge",
-    "just a moment",
-    "access denied",
-    "please enable javascript and cookies",
-)
-
 
 class BrowserUnavailable(RuntimeError):
     """No CDP browser could be reached, and none could be started here."""
@@ -144,15 +120,6 @@ def _api(query: str, variables: dict, timeout: float = 30.0) -> dict:
         raise RuntimeError("GraphQL error: " + "; ".join(e.get("message", str(e)) for e in payload["errors"]))
     resp.raise_for_status()
     return payload.get("data") or {}
-
-
-def _gate_timeout() -> float:
-    """How long a challenge waits for a human: `JARVIS_TOOL_GATE_TIMEOUT` (at
-    least 10 s), else 30 minutes — as the server's own gate waits."""
-    try:
-        return max(10.0, float(os.environ["JARVIS_TOOL_GATE_TIMEOUT"]))
-    except (KeyError, ValueError):
-        return 1800.0
 
 
 def _setting(key: str) -> str:
@@ -385,9 +352,7 @@ def page() -> Iterator[Any]:
     where you left it, logged in.
 
     Announces the browse on the way in and out, so driving the browser directly
-    lights the same live-view chip a `read(url, browser=True)` does. Without
-    that, the only instrumented path was `fetch()`, and an agent doing anything
-    interactive was invisible to the UI.
+    lights the same live-view chip a `jarvis read --browser` does.
     """
     with _tab() as tab:
         _announce(tab.url or "", "start")
@@ -398,70 +363,6 @@ def page() -> Iterator[Any]:
             raise
         else:
             _announce(tab.url or "", "done")
-
-
-# ── Challenge handoff ────────────────────────────────────────────────────────
-
-def _challenge_marker(title: str, body: str) -> str:
-    """The marker that fired, or "".
-
-    Gated on the body being *short* first, which is what separates a challenge
-    from an article about challenges: an interstitial is a sentence and a
-    widget, while a page with real content that merely says "captcha" in it is
-    the page the agent asked for. Matching on the words alone made an essay
-    about CAPTCHAs read as a CAPTCHA.
-    """
-    stripped = body.strip()
-    if len(stripped) > _MAX_CHALLENGE_BODY:
-        return ""
-    haystack = f"{title}\n{stripped}".lower()
-    for marker in _CHALLENGE_MARKERS:
-        if marker in haystack:
-            return marker
-    return ""
-
-
-def _ask_human(url: str, marker: str) -> bool:
-    """Park until a human clears the challenge in the open window.
-
-    The same gate the `jarvis` commands use for a tool that needs approval:
-    a durable `Approval` row (`requestToolApproval`), the same inbox and chat
-    prompt, polled until answered (`toolApproval`); the server
-    (`edge/src/shell/mod.rs:hold`) suspends the `run` command's timeout while
-    one is open — so this can wait the full gate timeout without the command
-    being killed out from under it.
-
-    Returns False when there is nobody to ask (CLI, a bot surface, tests), so
-    the caller reports what it saw instead of blocking on an answer that will
-    never come.
-    """
-    conversation = _conversation_id()
-    if not conversation:
-        return False
-    args = {
-        "url": url,
-        "detected": marker,
-        "action": "Solve the challenge in the open browser window, then approve.",
-    }
-    try:
-        data = _api(
-            "mutation($k: String!, $t: String!, $a: String!, $c: String) {"
-            " requestToolApproval(toolKey: $k, tool: $t, argsJson: $a, conversationId: $c) { id } }",
-            {"k": "sdk:browser_challenge", "t": "browser challenge", "a": json.dumps(args), "c": conversation},
-        )
-        approval_id = data["requestToolApproval"]["id"]
-        deadline = time.time() + _gate_timeout()
-        while time.time() < deadline:
-            row = _api("query($id: String!) { toolApproval(id: $id) { status } }", {"id": approval_id})["toolApproval"]
-            if row is None:
-                return False
-            if row["status"] != "pending":
-                return row["status"] == "approved"
-            time.sleep(1.5)
-        return False
-    except Exception as exc:  # the run must survive a gate that cannot be raised
-        logger.warning("browser: challenge handoff failed: %s", exc)
-        return False
 
 
 def _announce(url: str, phase: str) -> None:
@@ -484,48 +385,3 @@ def _announce(url: str, phase: str) -> None:
         )
     except Exception:
         logger.debug("browser: activity announce failed", exc_info=True)
-
-
-# ── The one thing research.py calls ──────────────────────────────────────────
-
-def fetch(url: str, *, settle_ms: int = _SETTLE_MS, allow_handoff: bool = True) -> str:
-    """Navigate the persistent browser to `url` and return the settled HTML.
-
-    On a challenge interstitial, asks a human to clear it and re-reads the page
-    once they have. Raises BrowserUnavailable if this rung isn't usable here.
-    """
-    # Announced from *inside*, once the browser is actually in hand. Announcing
-    # before the attempt lit the "browsing" chip for reads that never reached a
-    # browser at all — which is how this looked fixed while being broken.
-    with _tab() as tab:
-        _announce(url, "start")
-        try:
-            html = _fetch_page(tab, url, settle_ms=settle_ms, allow_handoff=allow_handoff)
-        except Exception:
-            _announce(url, "error")
-            raise
-        _announce(url, "done")
-        return html
-
-
-def _fetch_page(tab: Any, url: str, *, settle_ms: int, allow_handoff: bool) -> str:
-    """Navigate an already-open tab and return its settled HTML."""
-    tab.goto(url, wait_until="domcontentloaded", timeout=_PAGE_TIMEOUT)
-    tab.wait_for_timeout(settle_ms)
-    html = tab.content()
-
-    if not allow_handoff:
-        return html
-    marker = _challenge_marker(tab.title() or "", tab.inner_text("body") or "")
-    if not marker:
-        return html
-
-    logger.info("browser: challenge on %s (%r) — asking for a human", url, marker)
-    if not _ask_human(url, marker):
-        return html
-    # The human cleared it in the same tab; the clearance cookie is now in the
-    # profile, so this and every later read get the real page.
-    tab.wait_for_timeout(settle_ms)
-    return tab.content()
-
-

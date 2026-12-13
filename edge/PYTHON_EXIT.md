@@ -172,22 +172,48 @@ in variables.
 
 ## Phase 3 — web in Rust (`jarvis search`, `jarvis read`)
 
-- [ ] `search`: Tavily and Brave over `reqwest`. The `ddgs` fallback is a
-  scraper — decide whether to port a DuckDuckGo HTML fallback or require a
-  key.
-- [ ] `read`: content-type sniffing, the caps (10 MB text, 40 MB PDF, 1 KB
-  binary sniff), `max_chars`/`offset` windows over a disk cache, `read many`
-  on ≤ 6 tasks.
-- [ ] HTML extraction to replace `trafilatura`. **Gate**: a corpus of ~50 real
-  URLs (news, docs, forums, JS-heavy, paywalled), trafilatura's text
-  recorded, the Rust extractor compared; swap only when it's at least as
-  good on what matters (main text kept, boilerplate dropped).
-- [ ] PDF text to replace `pypdf` — the same corpus treatment for a handful
-  of PDFs.
-- [ ] The browser rung in the server on `browser/cdp.rs`: navigate, settle,
-  take the HTML, challenge detection and the human hand-off on an
-  `Approval` row, the live-view announce as a direct run event.
-- [ ] Port `tests/test_research_read.py`, `test_browser_rung.py`.
+Server-side (`src/research/`, GraphQL `webSearch` / `webRead` /
+`webReadMany` in `gql/research.rs`); the CLI (`jarvis search`, `jarvis read
+URL…`, `jarvis web read-many`, `jarvis call search|read|read_many`) reaches it
+as the agent — one cache, one browser lock, the caller's conversation for
+announcements and hand-offs. `tools/research.py` is a wrapper over the
+command.
+
+- [x] `search`: Tavily, then Brave, over `reqwest`, then a DuckDuckGo HTML
+  fallback (`html.duckduckgo.com/html/`, results parsed with `scraper`, ads
+  skipped, its bot-check page reported as a refusal). Decision: ported, kept
+  best-effort — from the dev machine DuckDuckGo answers automated requests
+  with a bot check, so a key is the reliable path; tested on fixtures only.
+- [x] `read`: sniffing, the caps (10 MB text read up to it, 40 MB PDF refused,
+  1 KB binary sniff), windows over the cached full text. The cache is now
+  in the server's memory (15 min, 32 entries, 16 M chars), not on disk — the
+  server outlives every script, so the next script still has it. `read many`
+  ≤ 6 at once; the browser rung one read at a time.
+- [x] HTML extraction: the `trafilatura` crate (a port of go-trafilatura)
+  with its HTML output walked into text by our own renderer
+  (`extract.rs`). Gate on 59 URLs (54 answered, 47 where Python's
+  trafilatura got ≥ 400 chars): word recall vs Python mean 0.951 / median
+  1.000, extra words mean 0.054 / median 0.001; below the 400-char browser
+  threshold only on one page where Python also had only nav (HN). Swapped.
+  `dom_smoothie` (readability) failed the gate (recall mean 0.84, 8 pages
+  < 0.8). +~5 MB binary.
+- [x] PDF: `pdf-extract` (on `lopdf`), page by page. 9 PDFs (papers, a form,
+  an RFC, a datasheet, a book, a scanned one): recall vs pypdf 0.993, page
+  counts 9/9, faster than pypdf on every one. +~0.85 MB. Extraction (HTML
+  and PDF) runs in a child process (`jarvis-edge extract`): the release
+  build aborts on panic, a parser can take 200 MB on a big PDF, and the
+  deadline kills it.
+- [x] The browser rung in the server on `browser/cdp.rs` (`research/rung.rs`):
+  the agent's tab (`browser::agent_tab`, shared with the live view),
+  navigate, settle 1.5 s, take the HTML, challenge detection, the hand-off on
+  an `Approval` row (`sdk:browser_challenge`; none without a conversation),
+  `browser_step` start/done/error on the conversation's run.
+- [x] Tests: `edge/tests/web.rs` (a local site, PDFs written by hand, fake
+  providers, DuckDuckGo fixtures, a fake DevTools browser).
+  `tests/test_research_read.py` deleted; `test_browser_rung.py` keeps
+  `page()` and the browser's resolution; `tests/test_research_wrapper.py`
+  covers the wrapper. `ddgs`, `trafilatura`, `pypdf` removed from
+  `pyproject.toml`.
 
 ## Phase 4 — the browser in Rust (`jarvis browser …`)
 
@@ -208,8 +234,8 @@ in variables.
   with no Python on the box; the prompt says Python is there only when it is.
 - [ ] Code automations (`agent/automation.rs:run_code`) need Python: a clear
   error when there's none.
-- [ ] `pyproject.toml`: numpy, pandas, yfinance, optional playwright; `httpx`,
-  `ddgs`, `trafilatura`, `pypdf` gone if phases 2–3 removed their users.
+- [ ] `pyproject.toml`: numpy, pandas, yfinance, optional playwright; `httpx`
+  gone if nothing uses it (`ddgs`, `trafilatura`, `pypdf` went in phase 3).
 - [ ] Docker image: a slim one without Python, a full one with it.
 - [ ] `CLAUDE.md` files (root, `edge/`, `tools/`) and `ROADMAP.md` rewritten
   for the new shape.
@@ -217,7 +243,7 @@ in variables.
 ## Open decisions
 
 1. ~~Sub-agents: shared workspace with the parent, or their own.~~ Shared.
-2. ~~The `read()` cache: disk or none.~~ Disk.
+2. ~~The `read()` cache: disk or none.~~ Disk; since phase 3 the server's memory.
 3. ~~After phase 2: keep a thin Python `jarvis` wrapper or not.~~ Kept.
-4. The `ddgs` fallback: port a scraper or require a search key.
+4. ~~The `ddgs` fallback: port a scraper or require a search key.~~ Ported (best-effort; a key is the reliable path).
 5. Browser control: CLI or a bound tool.

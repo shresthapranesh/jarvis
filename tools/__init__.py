@@ -5,13 +5,13 @@ need — this package imports nothing, because every script imports from it.
   commands' `PYTHONPATH` for it).
 * `sdk.py` — a thin wrapper over the `jarvis` command (the server binary's,
   `edge/src/sdk/`), for scripts that mix data work and platform calls.
-* `research.py` — the **web**: `search()` for leads, `read()` for a page's
-  text. Owns the fetch-and-extract ladder (httpx → headless Chromium →
-  the real browser below) and knows nothing about driving a session.
-* `browser.py` — the **browser**: one persistent, logged-in Chromium reached
-  over CDP. Owns finding/launching it, the dedicated profile, the tab, and the
-  challenge→human handoff. Knows nothing about extracting text.
+* `research.py` — the **web**: `search()` for leads, `read()` / `read_many()`
+  for a page's text. A thin wrapper over `jarvis search` / `jarvis read` (the
+  server reads, extracts and caches — `edge/src/research/`).
+* `browser.py` — the **browser**: `page()`, the persistent, logged-in Chromium
+  reached over CDP for a script to drive (Playwright's sync API). Owns finding/
+  launching it and the dedicated profile.
 
-`research.py` depends on `browser.py`; never the reverse. Anything that reads
-*content* belongs in the first, anything that drives a *session* in the second.
+The two are independent: reading *content* is the server's, driving a
+*session* is a script's.
 """
