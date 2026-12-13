@@ -1,7 +1,7 @@
 [
  {
   "name": "run",
-  "description": "Run a shell command in this conversation's workspace; returns its output\n(stdout and stderr) and its exit code if not 0.\n\nOnly files persist: the workspace is the working directory, kept across\ncalls and turns. Killed, with all it started, after `timeout` seconds\n(default 60, at most 600). In `python`: `import jarvis` (`jarvis.help()`),\n`from tools.research import search, read`. PNG/JPEG files written to\n$JARVIS_OUT are shown to you.",
+  "description": "Run a shell command in this conversation's workspace; returns its output\n(stdout and stderr) and its exit code if not 0.\n\nOnly files persist: the workspace is the working directory, kept across\ncalls and turns. Killed, with all it started, after `timeout` seconds\n(default 60, at most 600). The platform: `jarvis help`. In `python`:\n`from tools.research import search, read`. PNG/JPEG files written to\n$JARVIS_OUT are shown to you.",
   "parameters": {
    "properties": {
     "command": {

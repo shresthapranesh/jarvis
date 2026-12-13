@@ -133,6 +133,12 @@ pub fn workspaces_dir() -> PathBuf {
     resolve(work_dir().unwrap_or_default()).join("workspaces")
 }
 
+/// Where the server links the `jarvis` command (`shell::link_cli`), first on
+/// a `run` command's `PATH`: `$WORK_DIR/bin`.
+pub fn bin_dir() -> PathBuf {
+    resolve(work_dir().unwrap_or_default()).join("bin")
+}
+
 /// `$WORK_DIR`, else `~/.jarvis`.
 fn work_dir() -> Result<PathBuf, String> {
     match std::env::var("WORK_DIR") {

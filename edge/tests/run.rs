@@ -106,7 +106,7 @@ async fn a_command_gets_its_scope_and_jarvis_s_python() {
     let script = "echo \"$JARVIS_CONVERSATION_ID|$JARVIS_PROJECT_ID|$JARVIS_API_URL|$JARVIS_OUT\"; \
                   test -d \"$JARVIS_OUT\" && echo out-exists; \
                   python -c 'import sys, jarvis; from tools.research import read; \
-                  print(jarvis._conversation_id, jarvis._project_id, sys.prefix == sys.base_prefix)'";
+                  print(jarvis.__name__, sys.prefix == sys.base_prefix)'";
     let fake = FakeModel::start(vec![run(script), Reply::text("Scoped.")]).await;
     let mut edge = edge().await;
     edge.execute(
@@ -127,8 +127,8 @@ async fn a_command_gets_its_scope_and_jarvis_s_python() {
     assert!(fields[2].starts_with("http://127.0.0.1:") && fields[2].ends_with("/graphql"), "{out}");
     assert_eq!(fields[3], workspace(&edge, "c").join("out").display().to_string());
     assert_eq!(lines[1], "out-exists");
-    // `import jarvis` is the SDK, scoped from the environment; `python` the checkout's venv.
-    assert_eq!(lines[2], "c p1 False", "{out}");
+    // `import jarvis` is the wrapper over the `jarvis` command; `python` the checkout's venv.
+    assert_eq!(lines[2], "tools.sdk False", "{out}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -153,7 +153,7 @@ async fn a_timeout_kills_the_command_and_what_it_started_and_says_how_to_get_mor
         "{results:?}"
     );
     assert!(
-        results[1].ends_with("[Give longer work a larger `timeout` (at most 600s), or run it in the background with `jarvis.start_job(command)`.]"),
+        results[1].ends_with("[Give longer work a larger `timeout` (at most 600s), or run it in the background with `jarvis jobs start \"<command>\"`.]"),
         "{results:?}"
     );
     let child = pid_in(&workspace(&edge, "c").join("child.pid"));

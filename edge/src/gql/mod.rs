@@ -17,6 +17,7 @@ pub mod model_sync;
 pub mod models;
 pub mod node;
 pub mod project;
+pub mod recall;
 pub mod router;
 pub mod runs;
 pub mod settings;
@@ -50,6 +51,8 @@ pub struct Query(
     tools::ToolQuery,
     mcp::McpQuery,
     browser::BrowserQuery,
+    recall::RecallQuery,
+    approval::ApprovalQuery,
     node::NodeQuery,
 );
 

@@ -112,9 +112,7 @@ def test_challenge_detection(title, body, expected):
 
 def test_handoff_is_skipped_when_there_is_nobody_to_ask(monkeypatch):
     """CLI, bots and tests have no conversation — report, don't block forever."""
-    from tools import sdk
-
-    monkeypatch.setattr(sdk, "_conversation_id", None)
+    monkeypatch.delenv("JARVIS_CONVERSATION_ID", raising=False)
     assert browser._ask_human("https://example.com", "captcha") is False
 
 

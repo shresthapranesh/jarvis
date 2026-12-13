@@ -39,7 +39,12 @@ pub async fn run(config: &Config, pool: &SqlitePool, query: String, model: Optio
     }
 
     let shell = crate::shell::Shell::new(
-        crate::shell::Launch { python: config.python.clone(), app_dir: config.app_dir.clone(), env: config.command_env() },
+        crate::shell::Launch {
+            python: config.python.clone(),
+            app_dir: config.app_dir.clone(),
+            bin: crate::shell::link_cli(&crate::config::bin_dir()),
+            env: config.command_env(),
+        },
         pool.clone(),
         crate::config::workspaces_dir(),
     );

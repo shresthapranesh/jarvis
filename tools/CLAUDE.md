@@ -1,6 +1,6 @@
-# tools/ — what the agent's Python imports: the `jarvis` SDK, web and browser
+# tools/ — what the agent's Python imports: web, browser, and `import jarvis`
 
-## Bound vs SDK
+## Bound vs the `jarvis` command
 Tool schemas are re-sent on every LLM call, so only tools coupled to the agent **loop** are bound — the server runs them (`edge/src/agent/tools.rs`, schemas in `tools.json`):
 
 | Tool | Why it stays bound |
@@ -12,15 +12,15 @@ Tool schemas are re-sent on every LLM call, so only tools coupled to the agent *
 | `write_artifact` | its live event belongs to the run |
 | `remember` (only with an embedder) | a memory write the loop makes |
 
-Everything else lives in `sdk.py`, imported as `jarvis` in the agent's scripts (`tools/jarvis.py`; the server puts the checkout and `tools/` on a command's `PYTHONPATH`) and discovered with `jarvis.help()` / `jarvis.help("<category>")`. Nothing is held between `run` calls: each script imports what it uses. Workers also get `read_file`/`write_file`/`list_files` and the artifact reads (`edge/src/agent/files.rs`, `artifacts.rs`).
+Everything else is the `jarvis` command (`edge/src/sdk/`, the server binary under that name; the server links it into `$WORK_DIR/bin`, first on a command's `PATH`), discovered with `jarvis help` / `jarvis help <category>`. From Python, `import jarvis` (`tools/jarvis.py` → `sdk.py`) makes each function callable: `jarvis.search_memory("q")` runs `jarvis call search_memory '{"query": "q"}'` and returns its parsed JSON — a wrong call raises `TypeError`, a failure `jarvis.JarvisError`. Nothing is held between `run` calls. Workers also get `read_file`/`write_file`/`list_files` and the artifact reads (`edge/src/agent/files.rs`, `artifacts.rs`).
 
-## Adding to the SDK
-- Define the function in `sdk.py` and register it in `_CATEGORIES`. The docstring is the only documentation `help()` shows — and its first lines are what a wrong call shows: `_policed` checks arguments with `Signature.bind` after the policy gate and raises a `TypeError` with the real signature and docstring head (`_usage`). A `TypeError` from the function body passes through untouched.
-- **Reads** use the `mode=ro` sqlite connection. **Writes** — and anything the server holds, like embedding a query (`searchMemory`) — go through `api()` → the server's GraphQL (so scheduler reloads, board dispatch, approval gating and validation happen). Mutations take Relay GlobalIDs — use `_global_id()`. Endpoint is `$JARVIS_API_URL` (default `http://127.0.0.1:8000/graphql`; the server sets it for its commands).
-- The SDK imports only the standard library, `httpx` and `tools.text_dedupe` (`numpy` is the agent's, not the SDK's). It finds the database as the server does (`DATABASE_URL`, else `$WORK_DIR/database.db` — the server gives a command both, absolute), and the tool policy is the `tools.policy` setting, re-read every 2 s.
-- Need a side effect with no mutation? Add the mutation; don't write the DB from the SDK.
-- Scope (`_conversation_id`, `_project_id`) is read at import from `JARVIS_CONVERSATION_ID` / `JARVIS_PROJECT_ID`, which the server sets per command (`edge/src/shell/`) — the agent can't choose a project. `list_conversations` raises outside a project; all conversation reads drop incognito (`ephemeral`) conversations.
-- `jobs` (`start_job`/`job`/`stop_job`/`list_jobs`) is local process management, not a server write: a shell command in a session of its own (the `run` call's end or timeout, which kill its process group, doesn't stop it), state in `$WORK_DIR/jobs/<id>.json|.log|.exit` so a later call finds it. Policed like any SDK function; no sandboxing (root `CLAUDE.md`).
+## Adding a `jarvis` function
+- In Rust: an entry in `edge/src/sdk/catalog.rs` (`FUNCTIONS`: name, category, verb, parameters with Python's types and defaults, return type, docstring) and its body in `functions.rs`. The docstring is the only documentation `help` shows, and its first lines are what a wrong call shows (`args.rs:usage`); binding errors are worded as `Signature.bind`'s. The Tools page lists the catalogue (`sdk:<name>`) — nothing to export.
+- Everything goes through the server's GraphQL as the agent (`client.rs`; `$JARVIS_API_URL`, default `http://127.0.0.1:8000/graphql`), reads included — need a read or side effect with no field? Add the field; the command never opens the database. Mutations take Relay GlobalIDs (`client::gid`). Records keep the SDK's snake_case keys and raw ids.
+- The tool policy (`tools.policy`, `sdk:<name>`) is applied by the command before binding: switched off is refused (and hidden from `help`), approval waits on `requestToolApproval` / `toolApproval`. The server still gates an agent's destructive mutations.
+- Scope is `JARVIS_CONVERSATION_ID` / `JARVIS_PROJECT_ID`, set by the server per command (`edge/src/shell/`) — no flag for either, so the agent can't choose a project. `list_conversations` refuses outside a project; conversation reads drop incognito (`ephemeral`) ones.
+- `jobs` (`jobs.rs`) is local process management, not a server write: `sh -c` in a session of its own (the `run` call's end or timeout, which kill its process group, don't stop it), state in `$WORK_DIR/jobs/<id>.json|.log|.exit`. Policed like any function; no sandboxing (root `CLAUDE.md`).
+- Tests: `edge/tests/sdk.rs`; `sdk.py` needs nothing per function.
 
 ## Web vs browser
 - `research.py` is the **web**: `search()` (Tavily/Brave, ddgs fallback), `read(url)` and `read_many(urls)`. `browser.py` is the **browser**: one persistent headed Chromium reached over CDP. research may import browser, never the reverse.
@@ -43,4 +43,4 @@ The server's (`edge/src/browser/`), attached to the same browser the agent's scr
 ## Package imports
 `tools/__init__.py` imports nothing — every script that reads the web imports `tools.research`, and a `run` call pays the import each time. Don't add a registry there.
 
-`jarvis.py` is the `import jarvis` shim: it replaces itself with `tools.sdk`, so `jarvis` and `tools.sdk` are one module (scope, policy cache). There is no preload — pandas, numpy and yfinance are installed for the agent to import; the prompt's lines on what to import (`edge/src/system_prompt.md`) change with what's here.
+`jarvis.py` is the `import jarvis` shim: it replaces itself with `tools.sdk`, so `jarvis` and `tools.sdk` are one module. `sdk.py` holds no logic of its own — scope, policy and every function are the command's. There is no preload — pandas, numpy and yfinance are installed for the agent to import; the prompt's lines on what to import (`edge/src/system_prompt.md`) change with what's here.

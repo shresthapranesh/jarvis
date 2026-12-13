@@ -240,9 +240,9 @@ mod tests {
         // write_artifact's description has since grown by 9 chars,
         // remember gained its topic, spawn_workers' says its workers have
         // no roles, run_cell gained its timeout, and became `run`, a shell
-        // command in a workspace)
+        // command in a workspace, whose description names `jarvis help`)
         let none = crate::mcp::Snapshot { default_mode: crate::mcp::config::ALWAYS, ..Default::default() };
         let tools = crate::agent::tools::bound_for(&crate::agent::tools::Policy::default(), false, false, &none);
-        assert_eq!(schema_tokens(&tools.schemas), 1085);
+        assert_eq!(schema_tokens(&tools.schemas), 1084);
     }
 }

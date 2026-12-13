@@ -130,28 +130,45 @@ in variables.
 
 ## Phase 2 — the SDK becomes `jarvis` (Rust CLI)
 
-- [ ] `jarvis-edge sdk …` subcommands, with a `jarvis` symlink/launcher on the
-  `run` tool's `PATH`. One subcommand per SDK function in `_CATEGORIES`
-  (artifacts, conversations, automations, board, workflows, skills, memory,
-  mcp, jobs — ~37), `jarvis help [category]`.
-- [ ] Each calls the running server's GraphQL with `X-Jarvis-Caller: agent`
-  and `X-Jarvis-Conversation`, scope from the env. Reads may stay GraphQL
-  too: the CLI has no reason to open the database itself.
-- [ ] The tool policy (`_policed`, `tools.policy`) enforced server-side for
-  agent callers, not in the client; `help` hides disabled functions as now.
-- [ ] A wrong call prints the usage and the docstring's head, as `_usage` does.
-- [ ] Output: JSON by default for lists/records (pipe-able to `jq`/Python),
-  plain text where the SDK returns text.
-- [ ] `jobs`: `start/job/stop/list` as local process management in Rust,
-  same `$WORK_DIR/jobs/` files.
-- [ ] `gql/sdk_tools.json` generated from the Rust catalogue, not exported
-  from `sdk.py`.
-- [ ] Tests: port `tests/test_edge_sdk.py`, `test_sdk_*.py` to
-  `edge/tests/sdk.rs`.
-- [ ] Decision: keep `tools/sdk.py` as a thin Python wrapper over the CLI
-  (for scripts that mix data work and platform calls) or delete it.
-- [ ] Prompt: "Everything the platform can do" section rewritten around
-  `jarvis help`.
+- [x] `jarvis-edge sdk …` and the binary invoked as `jarvis` (argv[0];
+  `edge/src/sdk/`). The server links `$WORK_DIR/bin/jarvis` to its own
+  executable at start (`shell::link_cli`, refreshed by rename) and puts it
+  first on the `run` tool's `PATH`. All 38 functions in the nine
+  categories: `jarvis <category> <verb> [args…]` (the SDK name works too),
+  `jarvis help [category]`, `jarvis call <fn> '<json>'`.
+- [x] Each calls the running server's GraphQL with `X-Jarvis-Caller: agent`
+  and `X-Jarvis-Conversation`, scope from the env. Reads too — the CLI never
+  opens the database; new for it: `searchConversations` (`gql/recall.rs`)
+  and `toolApproval(id)` (+ `ToolApprovalRequest.answer`).
+- [x] The tool policy enforced **in the CLI**, not server-side as planned:
+  one place that sees every call before its arguments are bound, with the
+  SDK's wording; off is refused and hidden from `help`, approval waits on
+  `requestToolApproval` + `toolApproval`. The agent can't bypass it short of
+  calling GraphQL by hand — the same trust as before (no in-process
+  sandboxing); the server's own `gate_action` gates stay.
+- [x] A wrong call prints `Signature.bind`'s wording, the usage and the
+  docstring's head (exit 2); any other failure its message (exit 1).
+- [x] Output: JSON by default for lists/records, plain text where the SDK
+  returns text; `call` prints one JSON value. Timestamps are now the API's
+  ISO form and `enabled`/`stateful` booleans (the SDK gave raw DB text and
+  0/1); `read_conversation` is capped at the API's 100 messages.
+- [x] `jobs`: `start/job/stop/list` as local process management in Rust,
+  same `$WORK_DIR/jobs/` files, each job in a session of its own.
+- [x] `gql/sdk_tools.json` gone: the `tools` query lists the Rust catalogue
+  (`sdk/catalog.rs`).
+- [x] Tests: `edge/tests/sdk.rs` (policy, usage, scope, conversation recall,
+  automation runs, writes, jobs — one surviving a killed `run` — and
+  `jarvis` on a `run` command's `PATH`). `test_edge_sdk.py`,
+  `test_sdk_*.py` and `test_project_memory_dedupe.py` deleted (dedupe's
+  cases moved to `consolidate/dedupe.rs`); `tests/test_sdk_wrapper.py`
+  covers the wrapper.
+- [x] Decision: `tools/sdk.py` kept as a thin wrapper (`import jarvis`;
+  `jarvis.<fn>(…)` runs `jarvis call`), for scripts that mix data work and
+  platform calls. `tools/text_dedupe.py` removed; `browser.py` no longer
+  imports the SDK.
+- [x] Prompt: "The `jarvis` command — platform work" rewritten around
+  `jarvis help`; the memory, skills, MCP and project segments and the
+  sub-agent prompt name the commands.
 
 ## Phase 3 — web in Rust (`jarvis search`, `jarvis read`)
 
@@ -201,6 +218,6 @@ in variables.
 
 1. ~~Sub-agents: shared workspace with the parent, or their own.~~ Shared.
 2. ~~The `read()` cache: disk or none.~~ Disk.
-3. After phase 2: keep a thin Python `jarvis` wrapper or not.
+3. ~~After phase 2: keep a thin Python `jarvis` wrapper or not.~~ Kept.
 4. The `ddgs` fallback: port a scraper or require a search key.
 5. Browser control: CLI or a bound tool.
