@@ -331,6 +331,33 @@ type Conversation implements Node {
 	messages(last: Int! = 10, before: String): MessageConnection!
 }
 
+"""
+One conversation that matched.
+"""
+type ConversationHit {
+	conversationId: String!
+	title: String
+	surface: String!
+	projectId: String
+	"""
+	An excerpt around the match; "" for a title-only match.
+	"""
+	snippet: String!
+	"""
+	The newest matching message's time, as stored (the conversation's
+	creation for a title-only match).
+	"""
+	lastMatchAt: String
+	"""
+	How many of its messages matched.
+	"""
+	matches: Int!
+	"""
+	`message` or `title`.
+	"""
+	matched: String!
+}
+
 scalar DateTime
 
 type DiscoveredModel {
@@ -939,6 +966,19 @@ type Query {
 	a window.
 	"""
 	browserAvailable: Boolean!
+	"""
+	Past conversations that mention `query`, best match first: BM25 over
+	message text (a substring scan when nothing indexable survives or
+	there is no FTS5), then titles that contain it. Scoped to `projectId`
+	and `surface` when given (null surface: any); `excludeId` (the
+	caller's own conversation) and incognito conversations are left out.
+	"""
+	searchConversations(query: String!, projectId: String, surface: String = "web", limit: Int! = 8, excludeId: String): [ConversationHit!]!
+	"""
+	Where a `requestToolApproval` request stands — what the `jarvis` CLI
+	polls while a gated call waits. Null when there is no such request.
+	"""
+	toolApproval(id: String!): ToolApprovalRequest
 	node(
 		"""
 		The ID of the object.
@@ -1260,6 +1300,10 @@ The durable request a gated SDK call blocks on.
 type ToolApprovalRequest {
 	id: String!
 	status: String!
+	"""
+	The human's answer, once there is one.
+	"""
+	answer: String
 }
 
 type UnreachableModel {

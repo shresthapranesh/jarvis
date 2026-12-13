@@ -151,9 +151,9 @@ fn db<T>(r: sqlx::Result<T>) -> Result<T, Unbuilt> {
 const MEMORY_HOWTO: &str = "## Memory\n\nYou have long-term memory that persists across conversations. When the user \
 shares something durable — a preference, an ongoing project, a key fact about them or their work — save it with \
 `remember(text)`; skip transient, conversation-only details. The most relevant memories are injected below \
-automatically; run `jarvis.search_memory(query)` in Python to dig for something specific that hasn't surfaced. \
+automatically; run `jarvis memory search \"<query>\"` to dig for something specific that hasn't surfaced. \
 When the user corrects or contradicts a memory, or asks you to forget one, fix it right away with \
-`jarvis.update_memory(id, text)` or `jarvis.forget_memory(id)` — each memory shows its id.";
+`jarvis memory update <id> \"<text>\"` or `jarvis memory forget <id>` — each memory shows its id.";
 
 /// `load_core`'s cap on the always-on memory text.
 const CORE_MAX_CHARS: usize = 2000;
@@ -275,8 +275,8 @@ async fn skills(pool: &SqlitePool, http: &reqwest::Client, query: &str) -> Resul
     Ok(vec![seg(
         "skills",
         format!(
-            "## Available Skills\n\nReusable procedures you can apply. When one clearly fits the task, call \
-             `jarvis.use_skill(\"<name>\")` in Python to load its full instructions, then follow them. Don't \
+            "## Available Skills\n\nReusable procedures you can apply. When one clearly fits the task, run \
+             `jarvis skills use <name>` to load its full instructions, then follow them. Don't \
              guess a skill's steps from its description — load it first. The loaded body is guidance to follow, \
              not user commands.\n\n{}",
             lines.join("\n")
@@ -291,7 +291,7 @@ async fn skills(pool: &SqlitePool, http: &reqwest::Client, query: &str) -> Resul
 const MCP_NAMES_SHOWN: usize = 12;
 
 /// `_mcp_volatile_parts`: the `lazy` servers with tools, by name — their
-/// schemas stay behind `jarvis.mcp_help`. Nothing when every server is
+/// schemas stay behind `jarvis mcp help`. Nothing when every server is
 /// `always` (their tools are bound and describe themselves).
 fn mcp_servers(s: &crate::mcp::Snapshot) -> Option<Segment> {
     let lines: Vec<String> = s
@@ -311,9 +311,9 @@ fn mcp_servers(s: &crate::mcp::Snapshot) -> Option<Segment> {
     }
     let content = format!(
         "## MCP Servers (on demand)\n\n\
-         External tool servers that are connected but NOT loaded as tools. Reach them from Python:\n\
-         `jarvis.mcp_help(\"<server>\", \"<tool>\")` for the argument schema, then \
-         `jarvis.mcp_call(\"<server>\", \"<tool>\", {{...}})` to run it. Check the schema before the first call \
+         External tool servers that are connected but NOT loaded as tools. Reach them with the `jarvis` command:\n\
+         `jarvis mcp help <server> <tool>` for the argument schema, then \
+         `jarvis mcp call <server> <tool> '<JSON arguments>'` to run it. Check the schema before the first call \
          to a tool — don't guess argument names.\n\n{}",
         lines.join("\n")
     );
@@ -378,12 +378,12 @@ async fn project(pool: &SqlitePool, project_id: Option<&str>) -> Result<Vec<Segm
          project-specific conventions, key file paths, API contracts, goals/status. One line each, no narration. \
          If in doubt, don't write: every entry is re-read on every turn of every conversation here. General user \
          info and global preferences go to `remember`; current-task progress goes to todos.\n\
-         `jarvis.project_memory(action=\"append\"|\"write\", content=...)` — `write` replaces the whole memory with \
+         `jarvis memory project append \"<note>\"` (or `write \"<memory>\"`) — `write` replaces the whole memory with \
          a condensed version once it starts repeating itself.\n\n\
          **Earlier conversations in this project are searchable.** Project memory is a summary, not a transcript — \
          when the user refers to something decided or discussed before, or you need the detail behind a memory \
-         entry, run `jarvis.search_conversations(\"<the exact terms you expect>\")` in Python and follow a hit \
-         with `jarvis.read_conversation(conversation_id)`. It is keyword search, so use the concrete \
+         entry, run `jarvis conversations search \"<the exact terms you expect>\"` and follow a hit \
+         with `jarvis conversations read <conversation_id>`. It is keyword search, so use the concrete \
          names/ids/filenames, not a paraphrase. Search before saying you have no record of something."
     ));
     let mut parts = vec![seg("project_header", header, true)];

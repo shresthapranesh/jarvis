@@ -32,6 +32,26 @@ pub struct ResolveApprovalPayload {
 pub struct ToolApprovalRequest {
     id: String,
     status: String,
+    /// The human's answer, once there is one.
+    answer: Option<String>,
+}
+
+#[derive(Default)]
+pub struct ApprovalQuery;
+
+#[Object]
+impl ApprovalQuery {
+    /// Where a `requestToolApproval` request stands — what the `jarvis` CLI
+    /// polls while a gated call waits. Null when there is no such request.
+    async fn tool_approval(&self, ctx: &Context<'_>, id: String) -> Result<Option<ToolApprovalRequest>> {
+        let row: Option<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT id, status, answer FROM approvals WHERE id = ? AND source = ?")
+                .bind(&id)
+                .bind(approvals::GATE_SOURCE)
+                .fetch_optional(ctx.data::<SqlitePool>()?)
+                .await?;
+        Ok(row.map(|(id, status, answer)| ToolApprovalRequest { id, status, answer }))
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -353,6 +373,6 @@ impl ApprovalMutation {
         )
         .await?;
         emit(run.as_ref(), "approval_request", &request.event);
-        Ok(ToolApprovalRequest { id: request.id, status: "pending".into() })
+        Ok(ToolApprovalRequest { id: request.id, status: "pending".into(), answer: None })
     }
 }

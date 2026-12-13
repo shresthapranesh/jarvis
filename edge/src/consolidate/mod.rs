@@ -8,7 +8,7 @@
 //! - `project` — `core/project_memory_consolidation.py`: each project's
 //!   shared memory, merged into or rewritten (every 30 minutes, and
 //!   `consolidateProjectMemory`).
-//! - `dedupe` — `tools/text_dedupe.py`, the merge's "already said?".
+//! - `dedupe` — the merge's "already said?" (Python's `tools/text_dedupe.py`, gone).
 //! - `stale` — the edge's own: unused facts archived, once a day.
 //! - `topics` — the edge's own: unsorted memories given a topic and tidied
 //!   into fragments, while there are any.

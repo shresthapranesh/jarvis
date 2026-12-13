@@ -103,21 +103,71 @@ class BrowserUnavailable(RuntimeError):
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
-def _setting(key: str) -> str:
-    """One `config_settings` value, over the same read-only path the SDK uses.
+def _work_dir() -> Path:
+    """`$WORK_DIR`, else `~/.jarvis` — as the server resolves it."""
+    return Path(os.environ.get("WORK_DIR") or Path.home() / ".jarvis")
 
-    This runs in the agent's script, which has no ORM session and must never
-    take a write lock against the server. Missing table, missing row and
-    missing database all mean the same thing here: fall back to the default.
+
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
+    """A read-only connection to the server's database (`DATABASE_URL`, else
+    `$WORK_DIR/database.db` — the server gives a command both), closed on exit."""
+    url = os.environ.get("DATABASE_URL")
+    if url and "sqlite" not in url:
+        raise RuntimeError(f"jarvis requires a sqlite DATABASE_URL, got: {url}")
+    path = url.rsplit(":///", 1)[-1] if url else str(_work_dir() / "database.db")
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _conversation_id() -> str | None:
+    """The conversation the server ran this command for, if any."""
+    return os.environ.get("JARVIS_CONVERSATION_ID") or None
+
+
+def _api(query: str, variables: dict, timeout: float = 30.0) -> dict:
+    """POST to the server's GraphQL as the agent (`$JARVIS_API_URL`) and
+    return `data`; a GraphQL error raises with the server's message."""
+    import httpx
+
+    url = os.environ.get("JARVIS_API_URL") or "http://127.0.0.1:8000/graphql"
+    headers = {"X-Jarvis-Caller": "agent"}
+    if conversation := _conversation_id():
+        headers["X-Jarvis-Conversation"] = conversation
+    resp = httpx.post(url, json={"query": query, "variables": variables}, headers=headers, timeout=timeout)
+    payload = resp.json()
+    if payload.get("errors"):
+        raise RuntimeError("GraphQL error: " + "; ".join(e.get("message", str(e)) for e in payload["errors"]))
+    resp.raise_for_status()
+    return payload.get("data") or {}
+
+
+def _gate_timeout() -> float:
+    """How long a challenge waits for a human: `JARVIS_TOOL_GATE_TIMEOUT` (at
+    least 10 s), else 30 minutes — as the server's own gate waits."""
+    try:
+        return max(10.0, float(os.environ["JARVIS_TOOL_GATE_TIMEOUT"]))
+    except (KeyError, ValueError):
+        return 1800.0
+
+
+def _setting(key: str) -> str:
+    """One `config_settings` value, read-only.
+
+    This runs in the agent's script, which must never take a write lock
+    against the server. Missing table, missing row and missing database all
+    mean the same thing here: fall back to the default.
     """
     try:
-        from tools.sdk import _connect
-
         with _connect() as conn:
             row = conn.execute(
                 "SELECT value FROM config_settings WHERE key = ?", (key,)
             ).fetchone()
-    except (sqlite3.Error, RuntimeError, ImportError):
+    except (sqlite3.Error, RuntimeError):
         return ""
     if row is None:
         return ""
@@ -147,8 +197,6 @@ def profile_dir() -> Path:
     ).strip()
     if configured:
         return Path(configured).expanduser()
-    from tools.sdk import _work_dir
-
     return _work_dir() / "browser-profile"
 
 
@@ -376,35 +424,41 @@ def _challenge_marker(title: str, body: str) -> str:
 def _ask_human(url: str, marker: str) -> bool:
     """Park until a human clears the challenge in the open window.
 
-    Reuses the SDK's gate helpers rather than inventing a second mechanism:
-    same durable `Approval` row, same inbox, same chat prompt, and
-    the server (`edge/src/shell/mod.rs:hold`) suspends the `run` command's
-    timeout while one is open — so this can wait the full gate timeout without
-    the command being killed out from under it.
+    The same gate the `jarvis` commands use for a tool that needs approval:
+    a durable `Approval` row (`requestToolApproval`), the same inbox and chat
+    prompt, polled until answered (`toolApproval`); the server
+    (`edge/src/shell/mod.rs:hold`) suspends the `run` command's timeout while
+    one is open — so this can wait the full gate timeout without the command
+    being killed out from under it.
 
     Returns False when there is nobody to ask (CLI, a bot surface, tests), so
     the caller reports what it saw instead of blocking on an answer that will
     never come.
     """
-    try:
-        from tools import sdk
-    except ImportError:
+    conversation = _conversation_id()
+    if not conversation:
         return False
-    if not getattr(sdk, "_conversation_id", None):
-        return False
-
+    args = {
+        "url": url,
+        "detected": marker,
+        "action": "Solve the challenge in the open browser window, then approve.",
+    }
     try:
-        approval_id = sdk._request_gate(
-            "sdk:browser_challenge",
-            "browser challenge",
-            {
-                "url": url,
-                "detected": marker,
-                "action": "Solve the challenge in the open browser window, then approve.",
-            },
+        data = _api(
+            "mutation($k: String!, $t: String!, $a: String!, $c: String) {"
+            " requestToolApproval(toolKey: $k, tool: $t, argsJson: $a, conversationId: $c) { id } }",
+            {"k": "sdk:browser_challenge", "t": "browser challenge", "a": json.dumps(args), "c": conversation},
         )
-        approved, _answer = sdk._await_gate(approval_id, time.time() + sdk._gate_timeout())
-        return approved
+        approval_id = data["requestToolApproval"]["id"]
+        deadline = time.time() + _gate_timeout()
+        while time.time() < deadline:
+            row = _api("query($id: String!) { toolApproval(id: $id) { status } }", {"id": approval_id})["toolApproval"]
+            if row is None:
+                return False
+            if row["status"] != "pending":
+                return row["status"] == "approved"
+            time.sleep(1.5)
+        return False
     except Exception as exc:  # the run must survive a gate that cannot be raised
         logger.warning("browser: challenge handoff failed: %s", exc)
         return False
@@ -418,15 +472,14 @@ def _announce(url: str, phase: str) -> None:
     (CLI, bots, tests) there is no run to announce onto and the mutation says
     so by returning false — not an error.
     """
+    conversation = _conversation_id()
+    if not conversation:
+        return
     try:
-        from tools import sdk
-
-        if not getattr(sdk, "_conversation_id", None):
-            return
-        sdk.api(
+        _api(
             "mutation($u: String!, $p: String!, $c: String) {"
             " browserActivity(url: $u, phase: $p, conversationId: $c) }",
-            {"u": url, "p": phase, "c": sdk._conversation_id},
+            {"u": url, "p": phase, "c": conversation},
             timeout=5,
         )
     except Exception:

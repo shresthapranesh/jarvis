@@ -1,7 +1,7 @@
-//! "Is this line already said?" — a port of `tools/text_dedupe.py`, with the
-//! part of `difflib.SequenceMatcher` it uses (`ratio()`, autojunk on, no
-//! junk function). The SDK's `jarvis.project_memory(append)` answers the
-//! same question in the agent's Python; a change to either is made in both.
+//! "Is this line already said?" — a port of Python's `tools/text_dedupe.py`
+//! (gone), with the part of `difflib.SequenceMatcher` it uses (`ratio()`,
+//! autojunk on, no junk function). The memory consolidation merge and
+//! `jarvis memory project --action append` (`sdk/functions.rs`) both ask it.
 
 use std::collections::HashMap;
 
@@ -231,5 +231,41 @@ mod tests {
         let existing = "- The edge is written in Rust and serves GraphQL\n- Tests use pytest";
         let content = "## Stack\n- The edge is written in Rust, and serves GraphQL.\n## Tests\n- Tests use pytest\n- CI runs on every push";
         assert_eq!(dedupe_against(existing, content), ("## Tests\n- CI runs on every push".into(), 2));
+    }
+
+    // From `tests/test_project_memory_dedupe.py`: the append side of
+    // `jarvis memory project`.
+    const EXISTING: &str = "## Stack\n- This project uses FastAPI + Strawberry GraphQL on the backend\n- Frontend is React 19 with Relay\n- Package manager is pnpm, never npm\n";
+
+    #[test]
+    fn an_append_drops_exact_and_near_duplicates_and_keeps_new_facts() {
+        let reworded = "- The project uses FastAPI + Strawberry GraphQL on the backend\n- Package manager is pnpm, never npm\n";
+        assert_eq!(dedupe_against(EXISTING, reworded), (String::new(), 2));
+        let mixed = "- Frontend is React 19 with Relay\n- Tests run via `uv run pytest` against a throwaway WORK_DIR\n";
+        assert_eq!(dedupe_against(EXISTING, mixed), ("- Tests run via `uv run pytest` against a throwaway WORK_DIR".into(), 1));
+    }
+
+    #[test]
+    fn a_heading_survives_only_with_a_surviving_body() {
+        let kept = dedupe_against(EXISTING, "## Conventions\n- ForeignKey columns always carry index=True\n").0;
+        assert!(kept.starts_with("## Conventions"), "{kept}");
+        assert_eq!(dedupe_against(EXISTING, "## Stack\n- Package manager is pnpm, never npm\n").0, "");
+    }
+
+    #[test]
+    fn repeats_within_an_append_and_short_entries() {
+        assert_eq!(dedupe_against("", "- alpha beta gamma delta\n- alpha beta gamma delta\n"), ("- alpha beta gamma delta".into(), 1));
+        // Fuzzy matching short strings is noise: only the exact repeat goes.
+        assert_eq!(dedupe_against("- ok\n", "- ok\n- oh\n"), ("- oh".into(), 1));
+        let body = "## Goals\n- Ship the board dispatcher\n";
+        assert_eq!(dedupe_against("", body), (body.trim().into(), 0));
+    }
+
+    #[test]
+    fn markers_case_punctuation_and_headings() {
+        assert_eq!(normalize_entry("  1) Foo **bar**, baz."), "foo bar baz");
+        assert_eq!(normalize_entry("- Foo bar baz"), normalize_entry("* foo  BAR baz!"));
+        assert!(is_heading("## Stack") && is_heading("**Stack**"));
+        assert!(!is_heading("- uses **pnpm** for installs"));
     }
 }

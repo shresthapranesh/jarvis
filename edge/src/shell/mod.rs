@@ -5,9 +5,9 @@
 //! - The command runs in a process group of its own. Past its timeout the
 //!   group is killed — what it started with it — and so it is when the call
 //!   is dropped (a stopped run) and when the shell exits (what it left
-//!   running in the background; `jarvis.start_job` starts work that
+//!   running in the background; `jarvis jobs start` starts work that
 //!   outlives the call, in a session of its own).
-//! - Not while a tool approval for its conversation is open: the SDK waits
+//! - Not while a tool approval for its conversation is open: the `jarvis` command waits
 //!   for one inside the command, so its timeout stops counting, up to 30
 //!   minutes.
 //! - Its output is stdout and stderr interleaved, as they came, capped with
@@ -16,9 +16,10 @@
 //!   `$JARVIS_OUT` are kept beside the text (`Output`), for a caller whose
 //!   model reads images.
 //! - Its environment: the server's, with `JARVIS_CONVERSATION_ID`,
-//!   `JARVIS_PROJECT_ID` (the SDK's scope), `JARVIS_API_URL`, `JARVIS_OUT`,
-//!   the checkout on `PYTHONPATH` (`import jarvis`, `tools.research`), and
-//!   jarvis's venv first on `PATH`, so `python` is jarvis's interpreter.
+//!   `JARVIS_PROJECT_ID` (the `jarvis` commands' scope), `JARVIS_API_URL`,
+//!   `JARVIS_OUT`, the checkout on `PYTHONPATH` (`import jarvis`,
+//!   `tools.research`), and on `PATH` first the `jarvis` command
+//!   (`link_cli`), then jarvis's venv, so `python` is jarvis's interpreter.
 
 mod output;
 pub mod workspace;
@@ -54,6 +55,8 @@ pub struct Launch {
     pub python: PathBuf,
     /// The jarvis checkout, on `PYTHONPATH`.
     pub app_dir: PathBuf,
+    /// Where the `jarvis` command is (`link_cli`): first on `PATH`.
+    pub bin: Option<PathBuf>,
     /// Set in every command's environment, over the server's own.
     pub env: Vec<(String, String)>,
 }
@@ -169,8 +172,13 @@ impl Shell {
         // `from tools.research import …`, and `import jarvis` (`tools/jarvis.py`).
         let tools = self.launch.app_dir.join("tools");
         env.push(("PYTHONPATH".into(), joined(&format!("{}:{}", self.launch.app_dir.display(), tools.display()), "PYTHONPATH")));
-        if let Some(venv) = venv(&self.launch.python) {
-            env.push(("PATH".into(), joined(&venv.join("bin").display().to_string(), "PATH")));
+        let venv = venv(&self.launch.python);
+        let first: Vec<String> =
+            self.launch.bin.iter().chain(venv.as_ref().map(|v| v.join("bin")).as_ref()).map(|d| d.display().to_string()).collect();
+        if !first.is_empty() {
+            env.push(("PATH".into(), joined(&first.join(":"), "PATH")));
+        }
+        if let Some(venv) = venv {
             env.push(("VIRTUAL_ENV".into(), venv.display().to_string()));
         }
         env.push(("JARVIS_OUT".into(), out_dir.display().to_string()));
@@ -223,6 +231,33 @@ impl Shell {
         .await
         .map(|r| r.is_some())
         .unwrap_or(false)
+    }
+}
+
+/// `<dir>/jarvis` → this executable, made or refreshed: the platform's
+/// commands (`sdk/`, which the binary is when invoked as `jarvis`) on a `run`
+/// command's `PATH`. Made at every start, so a binary that moved since is
+/// followed; one rebuilt in place needs nothing. Replaced by a rename, so a
+/// command never finds it half made. `dir`, or `None` when it can't be made.
+pub fn link_cli(dir: &Path) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let link = dir.join("jarvis");
+    if std::fs::read_link(&link).is_ok_and(|to| to == exe) {
+        return Some(dir.to_path_buf());
+    }
+    let made = std::fs::create_dir_all(dir).and_then(|()| {
+        let tmp = dir.join(format!(".jarvis-{}", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        std::os::unix::fs::symlink(&exe, &tmp)?;
+        std::fs::rename(&tmp, &link)
+    });
+    match made {
+        Ok(()) => Some(dir.to_path_buf()),
+        Err(e) => {
+            tracing::warn!("the `jarvis` command could not be linked at {}: {e}", link.display());
+            None
+        }
     }
 }
 
@@ -337,6 +372,7 @@ mod tests {
         let launch = Launch {
             python: "python3".into(),
             app_dir: "/app".into(),
+            bin: Some(root.join("bin")),
             env: vec![("JARVIS_API_URL".into(), "http://127.0.0.1:1/graphql".into())],
         };
         (Shell::new(launch, pool, root.clone()), root)

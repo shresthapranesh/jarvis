@@ -144,11 +144,11 @@ impl Output {
             out.push_str(&if self.timeout < MAX_TIMEOUT {
                 format!(
                     "\n[Give longer work a larger `timeout` (at most {}s), or run it in the background with \
-                     `jarvis.start_job(command)`.]",
+                     `jarvis jobs start \"<command>\"`.]",
                     MAX_TIMEOUT.as_secs()
                 )
             } else {
-                "\n[Run work this long in the background with `jarvis.start_job(command)`.]".to_string()
+                "\n[Run work this long in the background with `jarvis jobs start \"<command>\"`.]".to_string()
             });
         }
         out
@@ -344,10 +344,10 @@ mod tests {
         assert_eq!(output("", vec![], Ended::Signalled(9)).text(), "[killed by signal 9]");
         let timed = output("partial\n", vec![], Ended::TimedOut).text();
         assert!(timed.starts_with("partial\n[timed out after 60s — the command and everything it started were killed]"), "{timed}");
-        assert!(timed.ends_with("(at most 600s), or run it in the background with `jarvis.start_job(command)`.]"), "{timed}");
+        assert!(timed.ends_with("(at most 600s), or run it in the background with `jarvis jobs start \"<command>\"`.]"), "{timed}");
         let mut longest = output("", vec![], Ended::TimedOut);
         longest.timeout = MAX_TIMEOUT;
-        assert!(longest.text().ends_with("\n[Run work this long in the background with `jarvis.start_job(command)`.]"));
+        assert!(longest.text().ends_with("\n[Run work this long in the background with `jarvis jobs start \"<command>\"`.]"));
     }
 
     #[test]

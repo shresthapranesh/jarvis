@@ -3,12 +3,13 @@
 The jarvis server and command line, in Rust: the GraphQL API and its live
 streams, the agent loop that runs every chat turn, automation, board task and
 workflow, the scheduler, the Telegram and Discord bots, MCP, the live browser
-view and the REST routes. Python is only what the agent's `run` commands
-import — the `jarvis` SDK (`tools/sdk.py`), the web and the browser; the SDK
-reads the database read-only and asks this server for everything else.
+view and the REST routes — and the `jarvis` command the agent's `run`
+commands call for platform work (`src/sdk/`, this binary under that name).
+Python is only what those commands import — the web and the browser, and
+`import jarvis`, a thin wrapper over the command.
 
 ```
-browser / SDK / bots ──▶ jarvis-edge :8000 ──▶ SQLite (database.db)
+browser / `jarvis` / bots ──▶ jarvis-edge :8000 ──▶ SQLite (database.db)
                                 │
                                 ├──▶ model providers, MCP servers, the browser (CDP)
                                 └──▶ the agent's `run` commands (sh, python)
@@ -21,7 +22,7 @@ at a time; the name stayed. Python's server and runtime are gone (see
 ## Running it
 
 ```bash
-# The server on :8000 (what vite and the jarvis SDK target):
+# The server on :8000 (what vite and the `jarvis` command target):
 cd edge && JARVIS_APP_DIR=.. cargo run
 ```
 
@@ -29,7 +30,7 @@ cd edge && JARVIS_APP_DIR=.. cargo run
 |---|---|---|
 | `JARVIS_EDGE_BIND` | `127.0.0.1:8000` | listen address |
 | `JARVIS_EDGE_LOG` | `info` | `error`…`trace` |
-| `DATABASE_URL` / `WORK_DIR` | `$WORK_DIR/database.db`, `WORK_DIR` `~/.jarvis` | the database file — the SDK in a `run` command is given it absolute |
+| `DATABASE_URL` / `WORK_DIR` | `$WORK_DIR/database.db`, `WORK_DIR` `~/.jarvis` | the database file — a `run` command is given it absolute |
 | `ARTIFACTS_DIR` | `$WORK_DIR/artifacts` | artifact files |
 | `JARVIS_APP_DIR` | the current directory | the jarvis checkout: what the agent's Python imports (`tools/`, `.venv`), and `static/dist`, the SPA served here |
 | `JARVIS_PYTHON` (or `JARVIS_KERNEL_PYTHON`) | `$JARVIS_APP_DIR/.venv/bin/python`, else `python3` | `python` in the agent's commands, and what code automations run on |
@@ -60,7 +61,7 @@ and `frontend/schema.graphql` is exported from it (`pnpm schema`, which runs
   enabled"), a `query`, `variables` or `extensions` of the wrong type, no
   query, an `operationName` naming no operation. A parse or validation error
   is executing's, as in Python.
-- **Who is asking**: the `jarvis` SDK sends `X-Jarvis-Caller: agent` and names
+- **Who is asking**: the `jarvis` command sends `X-Jarvis-Caller: agent` and names
   its conversation in `X-Jarvis-Conversation`; everything else is a human. An
   agent's delete of a workflow, skill or automation, and its `callMcpTool`,
   may need a human's approval first (see "Approvals").
@@ -178,11 +179,11 @@ between calls — state lives in files. It replaced the per-conversation
   `timeout` is 1–600 s (default 60). Past it the group is killed — with it
   anything the command started — and so it is when the command exits (what it
   left in the background) and when its call is dropped (a stopped run).
-  `jarvis.start_job` starts work that outlives the call, in a session of its
+  `jarvis jobs start` starts work that outlives the call, in a session of its
   own. A timed-out result says how to give work more room.
 - **The approval hold**: past its timeout, a command keeps going while a tool
   approval for its conversation is open (the `approvals` row, polled every
-  5 s, up to 30 minutes) — the SDK blocks on one inside the command.
+  5 s, up to 30 minutes) — the `jarvis` command blocks on one inside it.
 - **The workspace** (`workspace.rs`) is the working directory:
   `$WORK_DIR/workspaces/<conversation id>/`, kept across calls and turns.
   A sub-agent works in its top-level conversation's (its `parent_id`s
@@ -194,14 +195,15 @@ between calls — state lives in files. It replaced the per-conversation
   untouched for a day. `read_file` / `write_file` / `list_files` and
   `write_artifact`'s relative `file_path` resolve against it too.
 - **The environment**: the server's, plus `JARVIS_CONVERSATION_ID` /
-  `JARVIS_PROJECT_ID` (the SDK's scope, unset when there is none),
+  `JARVIS_PROJECT_ID` (the `jarvis` command's scope, unset when there is none),
   `JARVIS_API_URL` (this server unless already set), `JARVIS_OUT`
   (`<workspace>/out`, made), `WORK_DIR` / `DATABASE_URL` / `ARTIFACTS_DIR`
   made absolute (`Config::command_env` — the command doesn't run where the
   server started), `PYTHONPATH` = the checkout and its `tools/` (so
   `from tools.research import …` and `import jarvis`, `tools/jarvis.py`),
-  `PYTHONUNBUFFERED=1`, `MPLBACKEND=Agg`, and the venv's `bin` first on
-  `PATH` when the interpreter (`JARVIS_PYTHON`, else the older
+  `PYTHONUNBUFFERED=1`, `MPLBACKEND=Agg`, and on `PATH` first
+  `$WORK_DIR/bin` (the `jarvis` link, `link_cli`), then the venv's `bin` when
+  the interpreter (`JARVIS_PYTHON`, else the older
   `JARVIS_KERNEL_PYTHON`, else `$JARVIS_APP_DIR/.venv/bin/python`, else
   `python3`) is a venv's.
 - **Output** (`output.rs`): ANSI colours stripped, past 30,000 characters
@@ -383,8 +385,9 @@ Every chat turn, automation run, board task and workflow run.
   The answer comes through `resolveApproval` (`src/gql/approval.rs`): for a
   gate, a board task's question, a paused workflow node, or a deferred
   action. A request no live run is waiting on is closed `expired` with
-  Python's "no longer waiting". `requestToolApproval` is the SDK's request
-  from a `run` command, on the same terms.
+  Python's "no longer waiting". `requestToolApproval` is the `jarvis`
+  command's request from a `run` command, on the same terms, polled with
+  `toolApproval(id)`.
 - **Questions** (`ask_user`, bound only in a web chat — the bots can't show
   one): the agent's question and 2–6 options become an `approvals` row
   (`source = 'ask'`, `kind = 'input'`, the options in `args_json`), shown in
@@ -566,12 +569,12 @@ their raw flags and skip it.
   artifact backfill, the FTS5 mirrors — a port of `db/engine.py:_migrate`)
   and the one-time LangGraph store import. A schema change goes in
   `schema.sql` and `migrate`; `tests/test_edge_schema.py` checks a migrated
-  database has the fresh shape. The SDK in the agent's commands reads the same file
-  (read-only, plain `sqlite3`). The file is opened with Python's pragmas,
+  database has the fresh shape. The browser rung in the agent's commands
+  reads its settings from the same file (read-only, plain `sqlite3`). The file is opened with Python's pragmas,
   plus `foreign_keys = OFF`, which sqlx would otherwise turn on.
-- **The SDK catalogue** the `tools` query lists (`src/gql/sdk_tools.json`) is
-  exported from `tools/sdk.py` — re-export after changing an SDK function
-  (`JARVIS_UPDATE_GOLDEN=1 uv run pytest tests/test_edge_parity.py -k catalogue`).
+- **The `jarvis` commands** the `tools` query lists (`sdk:<function>`) are
+  `src/sdk/catalog.rs` — each by its SDK name, its docstring's first line,
+  its category.
 - **REST** (`src/rest.rs`, `src/logs.rs` — ports of `routes_artifacts.py` and
   `routes_logs.py`). Downloads answer as Starlette's `FileResponse` did: its
   headers (ETag = md5 of `"{st_mtime}-{size}"`), one byte range, `HEAD` a
@@ -611,8 +614,54 @@ Test hooks keep raw flags and skip the CLI: `--print-schema`,
 `--maintenance-due`, `--maintenance-run`, `--init-db`, `--startup-sweep`,
 `--replay-events`.
 
+## The `jarvis` command (`src/sdk/`)
+
+The platform's functions for the agent's `run` commands — what the Python
+SDK was (`PYTHON_EXIT.md`, phase 2). The binary is it when invoked as
+`jarvis` (`main.rs` reads argv[0]) or as `jarvis-edge sdk …`; at start the
+server links `$WORK_DIR/bin/jarvis` to its own executable (`shell::link_cli`,
+replaced by a rename, refreshed each start so a moved binary is followed) and
+puts that directory first on a command's `PATH`.
+
+- **Shape**: `jarvis help [<category>]`; `jarvis <category> <verb> [args…]`
+  (`jarvis memory search "q" --k 3`; the SDK name is a verb too, and a
+  top-level command); `jarvis call <function> ['<json>' …]` — objects are
+  keyword arguments, arrays positional ones; what `import jarvis` sends.
+  Command-line values are converted by the parameter's type: `--flag` /
+  `--no-flag` / `--flag false` for a bool, a list flag repeated or
+  comma-separated (or a JSON array), a dict as JSON, `--` ends the flags.
+- **The catalogue** (`catalog.rs`): each function's category, verb,
+  parameters (Python's names, types, defaults), return type and docstring —
+  the only documentation `help` shows. Bodies in `functions.rs`.
+- **Binding** (`args.rs`) words a wrong call as `Signature.bind` did
+  (unknown keyword named first, then too many positionals, a value given
+  twice, a missing argument), plus a badly-typed value; the usage printed is
+  the Python signature, the command line and the docstring's first two lines
+  — stderr, exit 2. Any other failure is its message on stderr, exit 1.
+- **Output**: a record or list is indented JSON, text as it is; `call`
+  prints one JSON value on one line. Records keep the SDK's snake_case keys
+  and raw ids; timestamps are the API's ISO form.
+- **Transport** (`client.rs`): this server's GraphQL at `$JARVIS_API_URL`
+  (default `http://127.0.0.1:8000/graphql`) with `X-Jarvis-Caller: agent`
+  and `X-Jarvis-Conversation` — reads too; the command never opens the
+  database. Scope is `JARVIS_CONVERSATION_ID` / `JARVIS_PROJECT_ID` (no flag
+  for either): conversation reads drop incognito ones, `list_conversations`
+  refuses outside a project. For it the server has `searchConversations`
+  (`gql/recall.rs`) and `toolApproval` (`gql/approval.rs`).
+- **The tool policy** (`tools.policy`, `sdk:<function>`) is applied here,
+  read once per call (unreadable is the default): switched off is refused
+  before the arguments are looked at, and hidden from `help`; approval
+  records `requestToolApproval` and polls `toolApproval` every 1.5 s for
+  `JARVIS_TOOL_GATE_TIMEOUT` (30 minutes). The server still gates an agent's
+  destructive mutations (`approval::gate_action`).
+- **jobs** (`jobs.rs`): local process management — `sh -c` under `setsid`,
+  `$WORK_DIR/jobs/<id>.json|.log|.exit`; nothing goes through the API.
+- Tested in `edge/tests/sdk.rs` (the wrapper in `tests/test_sdk_wrapper.py`).
+
 ## What stays in Python
 
-What the agent's `run` commands import: the `jarvis` SDK (`tools/sdk.py`,
-`import jarvis`), `tools/research.py` and `tools/browser.py`. The kernels
-are gone; the SDK, web and browser move to Rust next (`PYTHON_EXIT.md`).
+What the agent's `run` commands import: `tools/research.py` and
+`tools/browser.py` (the web and the browser, moving to Rust next —
+`PYTHON_EXIT.md`), and `import jarvis` (`tools/sdk.py`, through
+`tools/jarvis.py`): `jarvis.<function>(…)` runs `jarvis call` and returns
+its parsed JSON — a wrong call raises `TypeError`, a failure `JarvisError`.

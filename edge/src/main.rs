@@ -28,6 +28,7 @@ mod rest;
 mod runs;
 mod schedule;
 mod schema;
+mod sdk;
 mod shell;
 mod transcribe;
 mod uploads;
@@ -75,6 +76,17 @@ const HOOKS: &[&str] = &[
 ];
 
 fn main() {
+    // Invoked as `jarvis` (the link the server puts on its commands' PATH),
+    // or as `jarvis-edge sdk …`: the platform's commands (`sdk/`).
+    let mut args = std::env::args();
+    let argv0 = args.next().unwrap_or_default();
+    if std::path::Path::new(&argv0).file_stem().is_some_and(|s| s == "jarvis") {
+        sdk::main(args.collect());
+    }
+    let rest: Vec<String> = args.collect();
+    if rest.first().is_some_and(|a| a == "sdk") {
+        sdk::main(rest[1..].to_vec());
+    }
     let mode = if std::env::args().any(|a| HOOKS.contains(&a.as_str())) { cli::Mode::Serve } else { cli::parse() };
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("the tokio runtime");
@@ -257,9 +269,10 @@ async fn serve() {
         shell::Launch {
             python: config.python.clone(),
             app_dir: config.app_dir.clone(),
+            bin: shell::link_cli(&config::bin_dir()),
             env: {
                 let mut env = config.command_env();
-                // The SDK in a command talks to this edge, wherever it listens.
+                // The `jarvis` commands talk to this edge, wherever it listens.
                 if !std::env::var("JARVIS_API_URL").is_ok_and(|v| !v.is_empty()) {
                     env.push(("JARVIS_API_URL".into(), format!("http://127.0.0.1:{}/graphql", config.bind.port())));
                 }

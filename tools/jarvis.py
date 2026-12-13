@@ -1,9 +1,9 @@
-"""`import jarvis` in the agent's Python: the SDK (`tools/sdk.py`) itself.
+"""`import jarvis` in the agent's Python: the SDK wrapper (`tools/sdk.py`) itself.
 
 The server puts `tools/` on a `run` command's `PYTHONPATH` (`edge/src/shell/`)
 for this one name. The module replaces itself with `tools.sdk`, so `jarvis` is
-the same module object — its scope, its policy cache, `jarvis.help()` — as
-`from tools import sdk`.
+the same module object as `from tools import sdk` — `jarvis.<function>(…)` runs
+the `jarvis` command (`edge/src/sdk/`).
 """
 
 import sys

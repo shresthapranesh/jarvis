@@ -120,7 +120,7 @@ Settings → Models in the UI, or `jarvis-edge model add`. A built-in one goes i
 
 ### Add a new tool
 
-Add a function to the `jarvis` SDK (`tools/sdk.py`), which the agent calls from its notebook. See `tools/CLAUDE.md`.
+Add a function to the `jarvis` command (`edge/src/sdk/`), which the agent runs from its shell commands (or calls from Python via `import jarvis`). See `tools/CLAUDE.md`.
 
 ---
 

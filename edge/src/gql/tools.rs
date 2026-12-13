@@ -2,14 +2,12 @@
 //! (`tool_inventory`, `set_tool_policy`), `types/tool.py`, `queries/tool.py`
 //! and `setToolPolicy` in `mutations/tool.py`. Change both.
 //!
-//! Bound tools are listed here as Python lists them; the `jarvis` SDK's are
-//! Python's own catalogue (`sdk_tools.json`, exported and diffed by the
-//! tests); MCP tools are what the edge's MCP manager has loaded.
-
-use std::sync::LazyLock;
+//! Bound tools are listed here as Python lists them; the `jarvis` commands'
+//! are their catalogue (`sdk/catalog.rs`) — each by its SDK name, its
+//! docstring's first line, its category; MCP tools are what the edge's MCP
+//! manager has loaded.
 
 use async_graphql::{Context, ID, Object, Result, SimpleObject};
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::SqlitePool;
 
@@ -21,7 +19,7 @@ const CONFIG_KEY: &str = "tools.policy";
 
 /// `_BOUND_TOOLS`, in order.
 const BOUND: &[(&str, &str)] = &[
-    ("run", "Run a shell command in the conversation's workspace — the door to Python and the jarvis SDK."),
+    ("run", "Run a shell command in the conversation's workspace — the door to Python and the `jarvis` commands."),
     ("write_artifact", "Save a versioned deliverable (markdown or an on-disk file) to the side panel."),
     ("write_todos", "Replace the run's task list (a graph state delta)."),
     ("set_todo_status", "Advance one todo item (a graph state delta)."),
@@ -39,16 +37,6 @@ const BOUND: &[(&str, &str)] = &[
 /// and there always is one (Gemini with a key, else Ollama).
 const BOUND_DETAIL: &[(&str, &str)] =
     &[("complete_task", "board runs only"), ("block_task", "board runs only"), ("ask_user", "web chats only")];
-
-#[derive(Deserialize)]
-struct SdkTool {
-    name: String,
-    description: String,
-    group: String,
-}
-
-static SDK: LazyLock<Vec<SdkTool>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("sdk_tools.json")).expect("sdk_tools.json is the SDK catalogue"));
 
 /// One row of the inventory; `id` is the policy key.
 #[derive(SimpleObject)]
@@ -113,7 +101,9 @@ async fn inventory(pool: &SqlitePool, mcp: &crate::mcp::Mcp) -> Result<Vec<Agent
         let detail = BOUND_DETAIL.iter().find(|(n, _)| n == name).map_or("", |(_, d)| *d);
         row(format!("bound:{name}"), "bound", name.to_string(), description, "agent", true, detail)
     });
-    let sdk = SDK.iter().map(|t| row(format!("sdk:{}", t.name), "sdk", format!("jarvis.{}", t.name), &t.description, &t.group, false, ""));
+    let sdk = crate::sdk::catalog::FUNCTIONS
+        .iter()
+        .map(|f| row(format!("sdk:{}", f.name), "sdk", format!("jarvis.{}", f.name), f.summary(), f.category, false, ""));
     let mut out: Vec<AgentTool> = bound.chain(sdk).collect();
     // `_mcp_inventory`: a server that listed nothing has no rows; one that
     // listed tools is loaded, so every row is available.

@@ -3,18 +3,18 @@
 Multi-agent research assistant. Users submit queries via the web UI, CLI, or Telegram/Discord bots; agents run them and stream results live. Also: automations (scheduled/manual), a kanban task board, visual workflow graphs, projects, skills, persistent memory, notification channels.
 
 Deeper notes live next to the code and load when you work there:
-`edge/CLAUDE.md` (+ `edge/README.md` — the server) · `tools/CLAUDE.md` (the `jarvis` SDK, web/browser) ·
+`edge/CLAUDE.md` (+ `edge/README.md` — the server) · `tools/CLAUDE.md` (the `jarvis` command, web/browser) ·
 `frontend/CLAUDE.md`.
 
 ## Architecture
 
 - **The server is Rust** (`edge/`, axum) — moved off Python so jarvis runs on old, low-RAM hardware. One process on :8000: GraphQL (queries/mutations over HTTP POST `/graphql`, live streams over `graphql-ws` subscriptions on the same path), REST only for what GraphQL can't carry (binary download, `/ws/browser`, log tailing, health), the agent loop, the scheduler, the bots, MCP, and the SPA. Frontend is React 19 + Relay.
-- **Python is what the agent's commands import**: the agent works through `run` — one stateless shell command per call in the conversation's workspace (`$WORK_DIR/workspaces/<id>/`, files are its state) — and its Python scripts `import jarvis` (the SDK, `tools/sdk.py`) and `from tools.research import …`. The SDK reads the database read-only and goes through the server's GraphQL for everything else; it needs only the standard library, `httpx` and the browser libraries — no other Python.
+- **The agent works through `run`** — one stateless shell command per call in the conversation's workspace (`$WORK_DIR/workspaces/<id>/`, files are its state). Platform work is the `jarvis` command (`edge/src/sdk/`: the server binary invoked as `jarvis`, linked onto the command's `PATH`), which goes through the server's GraphQL. **Python is what those commands import**: `from tools.research import …` (web, browser) and `import jarvis` (`tools/sdk.py`, a thin wrapper that runs the command).
 - **Long-running work goes through a durable SQLite job queue**, never a bare spawned task: a trigger writes the `jobs` row, the agent loop (`edge/src/agent/queue.rs`) claims it. `job.id == task_id` is the single cancellation key.
 
 ```
 edge/            the server and CLI (Rust) — see edge/README.md
-tools/           sdk.py (the `jarvis` SDK, `import jarvis`), research.py / browser.py (web + browser)
+tools/           sdk.py (`import jarvis`, a wrapper over the `jarvis` command), research.py / browser.py (web + browser)
 frontend/        React + TanStack Router + Relay + StyleX + Vite
 tests/           pytest; tests/test_edge_*.py drive the binary against Python's recorded answers
 ```
@@ -62,8 +62,8 @@ Tests run against a throwaway `WORK_DIR`, never `~/.jarvis`. `tests/test_edge_*.
 - Every automation write tells the scheduler (`Scheduler::schedules_changed`).
 
 **Agent tools**
-- The main agent is code-first: only loop-coupled tools are bound (`run`, `write_artifact`, `write_todos`/`set_todo_status`, `run_agents`/`check_agents`, `run_workflow`, `remember`, `ask_user` in web chats, `complete_task`/`block_task` on board runs; schemas in `edge/src/agent/tools.json`). Everything else goes in the `jarvis` SDK (`tools/sdk.py`). See `tools/CLAUDE.md`.
-- SDK writes go through GraphQL mutations, not direct DB writes, so server-side side effects fire.
+- The main agent is code-first: only loop-coupled tools are bound (`run`, `write_artifact`, `write_todos`/`set_todo_status`, `run_agents`/`check_agents`, `run_workflow`, `remember`, `ask_user` in web chats, `complete_task`/`block_task` on board runs; schemas in `edge/src/agent/tools.json`). Everything else goes in the `jarvis` command (`edge/src/sdk/`). See `tools/CLAUDE.md`.
+- The `jarvis` command goes through GraphQL (reads too), never the database, so server-side side effects fire; it applies the tool policy itself.
 
 **Frontend**
 - After changing a `graphql` literal run `pnpm relay`; after changing the server's schema, `pnpm schema` first. Never edit `src/__generated__/` or `routeTree.gen.ts`.
