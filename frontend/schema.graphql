@@ -308,6 +308,11 @@ type Conversation implements Node {
 	"""
 	parent: Conversation
 	"""
+	The conversation this one was forked from by retrying one of its
+	replies (`retryMessage`); none once that one is deleted.
+	"""
+	forkedFrom: Conversation
+	"""
 	The board task whose runs answer here (`surface = 'task'`); none for
 	any other conversation.
 	"""
@@ -728,6 +733,11 @@ type Mutation {
 	Returns the run_id; client subscribes to automationRunEvents(runId).
 	"""
 	triggerAutomation(id: ID!): String!
+	"""
+	Answer the message a chat reply answered again, in a new conversation
+	holding everything before it. The original is left as it was.
+	"""
+	retryMessage(messageId: String!): RetryPayload!
 }
 
 interface Node {
@@ -990,6 +1000,17 @@ type ResolveApprovalPayload {
 	What resolving it produced.
 	"""
 	result: String
+}
+
+type RetryPayload {
+	"""
+	The retried turn's run, in the new conversation.
+	"""
+	taskId: String!
+	"""
+	The new conversation.
+	"""
+	conversationId: String!
 }
 
 """

@@ -281,7 +281,7 @@ pub async fn start_chat(
 /// `enqueue_chat_task`: the assistant row the run writes into (its id is the
 /// task id) and the job, committed with `tx` and registered. The user's message
 /// is the caller's.
-async fn enqueue_turn(
+pub(crate) async fn enqueue_turn(
     registry: &Registry,
     mut tx: Transaction<'_, Sqlite>,
     conversation_id: &str,

@@ -24,6 +24,8 @@ interface Props {
   containerRef?: React.RefObject<HTMLDivElement | null>;
   isLoadingOlder?: boolean;
   onShowSteps?: (steps: Step[]) => void;
+  /** Answers a settled reply's message again in a new conversation. */
+  onRetry?: (messageId: string) => Promise<void>;
   /**
    * Whether the run spine is showing beside the thread. The spine is absolutely
    * positioned, so the thread reserves its width as padding — the old rule was
@@ -63,6 +65,7 @@ export function MessageThread({
   containerRef,
   isLoadingOlder,
   onShowSteps,
+  onRetry,
   hasSpine,
   panelOpen,
   artifactsByMessage,
@@ -92,6 +95,7 @@ export function MessageThread({
           key={msg.id}
           message={msg}
           onShowSteps={onShowSteps}
+          onRetry={onRetry}
           artifacts={artifactsByMessage?.get(msg.id)}
           onOpenArtifact={onOpenArtifact}
           openArtifactId={openArtifactId}

@@ -232,6 +232,26 @@ pub fn take(staged: Vec<Staged>, conversation_id: &str) -> Result<Vec<Attachment
         .collect()
 }
 
+/// Copy a turn's attachments into another conversation's uploads directory:
+/// a turn retried in a fork owns its files, so deleting the conversation it
+/// came from leaves it whole.
+pub fn copy_into(attachments: &[Attachment], conversation_id: &str) -> Result<Vec<Attachment>, String> {
+    if attachments.is_empty() {
+        return Ok(vec![]);
+    }
+    let dir = crate::config::uploads_dir().join(conversation_id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("the uploads directory can't be created: {e}"))?;
+    attachments
+        .iter()
+        .map(|a| {
+            let dest = free_name(&dir, &a.name);
+            std::fs::copy(&a.path, &dest).map_err(|e| format!("{} can't be copied: {e}", a.name))?;
+            let name = dest.file_name().map_or_else(|| a.name.clone(), |n| n.to_string_lossy().into_owned());
+            Ok(Attachment { name, path: dest.to_string_lossy().into_owned(), ..a.clone() })
+        })
+        .collect()
+}
+
 fn free_name(dir: &Path, name: &str) -> PathBuf {
     let first = dir.join(name);
     if !first.exists() {

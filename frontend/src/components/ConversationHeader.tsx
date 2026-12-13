@@ -16,6 +16,8 @@ interface Props {
   project: {id: string; name: string} | null;
   /** A sub-agent's conversation: the one whose agent spawned it. */
   parent?: {id: string; title?: string | null} | null;
+  /** Made by retrying one of this conversation's replies. */
+  forkedFrom?: {id: string; title?: string | null} | null;
   createdAt: string;
   runState: RunState;
   /** Mirrors the footer: the conversation map holds the right edge. */
@@ -38,6 +40,7 @@ export function ConversationHeader({
   title,
   project,
   parent,
+  forkedFrom,
   createdAt,
   runState,
   spine,
@@ -46,13 +49,7 @@ export function ConversationHeader({
 }: Props) {
   usePageTitle(title);
   return (
-    <header
-      {...stylex.props(
-        styles.bar,
-        spine && styles.withSpine,
-        panelOpen && styles.withPanel,
-      )}
-    >
+    <header {...stylex.props(styles.bar, spine && styles.withSpine, panelOpen && styles.withPanel)}>
       <div {...stylex.props(styles.column)}>
         {project && (
           <>
@@ -88,6 +85,26 @@ export function ConversationHeader({
           </>
         )}
         {parent && <span {...stylex.props(worker.role)}>Sub-agent</span>}
+        {forkedFrom && (
+          <>
+            <Link
+              to="/c/$id"
+              params={{id: decodeGlobalId(forkedFrom.id)}}
+              search={{}}
+              {...stylex.props(styles.project)}
+              title="Open the conversation this was retried from"
+            >
+              <span aria-hidden="true">←</span>
+              <span {...stylex.props(styles.projectName)}>
+                {forkedFrom.title ?? 'Conversation'}
+              </span>
+            </Link>
+            <span {...stylex.props(styles.sep)} aria-hidden="true">
+              /
+            </span>
+          </>
+        )}
+        {forkedFrom && <span {...stylex.props(worker.role)}>Retry</span>}
         {onRename ? (
           <EditableTitle title={title} onRename={onRename} />
         ) : (

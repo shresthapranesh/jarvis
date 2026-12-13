@@ -12,12 +12,17 @@ export const conversationPageFragment = graphql`
     model
     effort
     ephemeral
+    surface
     createdAt
     project {
       id
       name
     }
     parent {
+      id
+      title
+    }
+    forkedFrom {
       id
       title
     }
