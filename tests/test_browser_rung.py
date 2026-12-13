@@ -19,11 +19,10 @@ from tools import browser, research
 
 
 @pytest.fixture(autouse=True)
-def _no_cached_reads():
-    """Every test here reads the same URL; a cached read would skip the rungs."""
-    research._cache_clear()
-    yield
-    research._cache_clear()
+def _no_cached_reads(tmp_path, monkeypatch):
+    """Every test here reads the same URL; a cached read would skip the rungs.
+    The cache is on disk — a directory of the test's own."""
+    monkeypatch.setattr(research, "_cache_root", tmp_path / "read-cache")
 
 
 def _html(*a, **k) -> research._Body:
@@ -163,7 +162,7 @@ def test_failed_read_names_the_way_past_a_block(monkeypatch):
     monkeypatch.setattr(research, "_read_cdp", lambda url: "")
     out = research.read("https://example.com")
     assert "browser=True" in out
-    assert "from tools.browser import apage" in out
+    assert "from tools.browser import page" in out
 
 
 def test_an_explicit_browser_read_does_not_suggest_itself(monkeypatch):
@@ -226,73 +225,62 @@ def test_js_still_forces_the_browser(monkeypatch):
 
 # ── The environment the browser actually runs in ─────────────────────────────
 #
-# Every earlier test here ran in a plain process with no event loop, so the
-# whole browser path passed while being unusable from the only caller that
-# matters. run_cell executes inside the kernel's asyncio loop, where the sync
-# Playwright API raises "It looks like you are using Playwright Sync API inside
-# the asyncio loop." These tests are async on purpose: pytest-asyncio runs them
-# in a loop, which is the condition that was missing.
-
-async def test_sync_page_refuses_inside_a_loop_and_names_the_fix():
-    """It used to raise Playwright's message, which names the loop but not the
-    escape — the agent had to reverse-engineer `apage` from the source."""
-    with pytest.raises(RuntimeError, match="apage"):
-        with browser.page():
-            pass
+# The agent's scripts are plain processes with no event loop (a `run` command,
+# not a kernel), so the sync Playwright API is the one: `page()` for scripts,
+# and `fetch()` under `read(url, browser=True)`. The async `apage()` and the
+# event-loop guard went with the kernel.
 
 
-async def test_fetch_works_inside_a_loop(monkeypatch):
-    """`read(url, browser=True)` is called from a cell, i.e. inside the loop.
+class _Tab:
+    url = "https://example.com/"
 
-    It runs the sync API on a worker thread; the regression is any refactor
-    that calls it directly again.
-    """
-    calls: list[str] = []
-    monkeypatch.setattr(browser, "_announce", lambda url, phase: calls.append(phase))
-    monkeypatch.setattr(browser, "ensure_running", lambda: "http://127.0.0.1:9222")
+    def goto(self, *a, **k): ...
+    def wait_for_timeout(self, *a): ...
+    def content(self): return "<html><body>plenty of real text</body></html>"
+    def title(self): return "Example"
+    def inner_text(self, _): return "plenty of real text " * 200
 
-    class _Tab:
-        url = "https://example.com/"
 
-        def goto(self, *a, **k): ...
-        def wait_for_timeout(self, *a): ...
-        def content(self): return "<html><body>plenty of real text</body></html>"
-        def title(self): return "Example"
-        def inner_text(self, _): return "plenty of real text " * 200
-
+def _tab_of(tab):
     import contextlib
 
     @contextlib.contextmanager
-    def _page():
-        yield _Tab()
+    def _tab():
+        yield tab
 
-    monkeypatch.setattr(browser, "page", _page)
+    return _tab
+
+
+def test_there_is_one_browser_api_and_it_is_sync():
+    assert not hasattr(browser, "apage")
+    assert not hasattr(browser, "_loop_running")
+
+
+def test_fetch_reads_the_page_and_announces_it(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(browser, "_announce", lambda url, phase: calls.append(phase))
+    monkeypatch.setattr(browser, "_tab", _tab_of(_Tab()))
     html = browser.fetch("https://example.com")
     assert "real text" in html
     assert calls == ["start", "done"]
 
 
-async def test_a_failed_browse_announces_error_not_success(monkeypatch):
+def test_a_failed_browse_announces_error_not_success(monkeypatch):
     """The chip claimed a browse that never reached a browser."""
     calls: list[str] = []
     monkeypatch.setattr(browser, "_announce", lambda url, phase: calls.append(phase))
 
-    import contextlib
+    class _Broken:
+        def goto(self, *a, **k):
+            raise RuntimeError("navigation failed")
 
-    @contextlib.contextmanager
-    def _page():
-        class _Tab:
-            def goto(self, *a, **k):
-                raise RuntimeError("navigation failed")
-        yield _Tab()
-
-    monkeypatch.setattr(browser, "page", _page)
+    monkeypatch.setattr(browser, "_tab", _tab_of(_Broken()))
     with pytest.raises(RuntimeError):
         browser.fetch("https://example.com")
     assert calls == ["start", "error"]
 
 
-async def test_nothing_is_announced_when_no_browser_can_be_reached(monkeypatch):
+def test_nothing_is_announced_when_no_browser_can_be_reached(monkeypatch):
     """Announcing before the attempt is what lit the chip for a failed read."""
     calls: list[str] = []
     monkeypatch.setattr(browser, "_announce", lambda url, phase: calls.append(phase))
@@ -303,4 +291,27 @@ async def test_nothing_is_announced_when_no_browser_can_be_reached(monkeypatch):
     monkeypatch.setattr(browser, "ensure_running", _no_browser)
     with pytest.raises(browser.BrowserUnavailable):
         browser.fetch("https://example.com")
+    with pytest.raises(browser.BrowserUnavailable):
+        with browser.page():
+            pass
     assert calls == []
+
+
+def test_driving_the_page_announces_start_and_done(monkeypatch):
+    """A script driving the browser lights the same live-view chip a read does."""
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(browser, "_announce", lambda url, phase: calls.append((url, phase)))
+    monkeypatch.setattr(browser, "_tab", _tab_of(_Tab()))
+    with browser.page() as tab:
+        tab.goto("https://example.com/")
+    assert calls == [("https://example.com/", "start"), ("https://example.com/", "done")]
+
+
+def test_a_script_that_fails_in_the_page_announces_error(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(browser, "_announce", lambda url, phase: calls.append(phase))
+    monkeypatch.setattr(browser, "_tab", _tab_of(_Tab()))
+    with pytest.raises(ValueError):
+        with browser.page():
+            raise ValueError("selector not found")
+    assert calls == ["start", "error"]

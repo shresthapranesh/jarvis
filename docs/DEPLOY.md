@@ -1,7 +1,7 @@
 # Deploying jarvis (Docker)
 
-jarvis runs an autonomous agent that **executes arbitrary Python** (`run_cell`),
-plus shell access, file I/O, and your API tokens. The security model is
+jarvis runs an autonomous agent that **executes arbitrary shell commands and
+Python** (`run`), with file I/O and your API tokens. The security model is
 **deployment isolation**: the container is the boundary. Run it where a full
 compromise is survivable.
 
@@ -15,7 +15,7 @@ compromise is survivable.
   your *host*; it does **not** protect the app's own secrets from the code it
   runs. Inject only the secrets this deployment needs, and prefer
   least-privilege, rotatable tokens.
-- **The web/GraphQL surface has NO authentication.** `startTask` → `run_cell`
+- **The web/GraphQL surface has NO authentication.** `startTask` → `run`
   is effectively unauthenticated RCE for anyone who can reach the port. The
   compose file publishes to `127.0.0.1` only. **Do not** bind `0.0.0.0` or put
   it on a public interface without adding auth (or a trusted authenticating
@@ -75,7 +75,7 @@ limits, loopback-only publish. For stricter isolation, uncomment the
 
 For real egress control (the agent has full outbound network by default), put
 the container on a Docker network with an egress allowlist / filtering proxy —
-that's where egress is actually enforceable, not inside the kernel.
+that's where egress is actually enforceable, not inside the agent's commands.
 
 ## Image notes & caveats
 

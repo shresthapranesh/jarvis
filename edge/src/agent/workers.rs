@@ -8,14 +8,12 @@
 //! (`turn.rs`, `Kind::Subagent`). A workflow's agent node has no
 //! conversation to hang them on, so its `spawn_workers` still runs each task
 //! on a worker in memory, all at once: the node's model (or the
-//! `workers.model` setting's), the same prompt and tools, a history and a
-//! kernel of its own, gone when it answers. A worker's model and tool calls
+//! `workers.model` setting's), the same prompt and tools, a history of its
+//! own and the node's workspace, gone when it answers. A worker's model and tool calls
 //! reach the node as `Note`s, which count against the workflow's budget.
 //!
 //! A worker answers unknown tools, arguments its tool's signature won't take
 //! (`tools::Args`) and gated calls itself.
-
-use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -37,16 +35,18 @@ pub const SUBAGENT_PROMPT: &str = "You are a sub-agent: another agent has delega
      to a person. Do what the task asks, the way it asks — its instructions on approach, sources, scope, format \
      and length are yours to follow. You see only this conversation: everything you were given is in the task and \
      its context — and the project's instructions, when the work is part of one — and later messages here are \
-     follow-ups on the same work. Work in run_cell(code) — a stateful \
-     Python/IPython session with full network/filesystem access, where variables and imports persist across calls \
-     like notebook cells; search(query) returns [{title, url, snippet}] leads and read(url) returns a page's main \
-     text. Use read_file/write_file/list_files for files and the artifact tools for documents worth keeping. \
+     follow-ups on the same work. Work with run(command) — a shell command, with full network/filesystem access, \
+     in the workspace you share with the agent that tasked you: its files are there, and what you write there it \
+     can read. Nothing but files is kept between calls, so write a script file and run it, and save what you'll \
+     reuse. In Python, `from tools.research import search, read` — search(query) returns [{title, url, snippet}] \
+     leads and read(url) returns a page's main text — and `import jarvis` for the platform (`jarvis.help()`). Use \
+     read_file/write_file/list_files for files and the artifact tools for documents worth keeping. \
      Verify before you report: run what you wrote, read what you cite. If you cannot do or find something, say so \
      explicitly — do not guess. When you are done, give your complete answer concisely as your final response.";
 
 /// The tools every sub-agent and worker has; the `always` MCP servers' follow.
 pub const SUBAGENT_TOOLS: &[&str] =
-    &["run_cell", "read_file", "write_file", "list_files", "write_artifact", "read_artifact", "list_artifacts"];
+    &["run", "read_file", "write_file", "list_files", "write_artifact", "read_artifact", "list_artifacts"];
 
 /// One task, as far as Python reads it before the worker starts.
 #[derive(Debug, PartialEq)]
@@ -111,6 +111,8 @@ pub struct Ctx<'a> {
     /// `should_use_cache(model)`.
     pub cache: bool,
     pub notes: UnboundedSender<Note>,
+    /// The node's workspace, which its workers share.
+    pub workspace: &'a std::path::Path,
 }
 
 impl Ctx<'_> {
@@ -131,10 +133,8 @@ pub async fn spawn(ctx: &Ctx<'_>, tasks: Vec<Task>) -> String {
 async fn one(ctx: &Ctx<'_>, spec: Task, idx: usize) -> String {
     let label = pystr::prefix(spec.task.as_deref().unwrap_or(""), 80).to_string();
     let prefix = format!("Task: {label}");
-    // A kernel of its own, so concurrent workers' cells don't collide;
-    // freed as soon as the worker is done.
+    // Its own key, so its model calls are cached together.
     let key = format!("worker::w{idx}::{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let kernel = Kernel::new(ctx.agent.kernels.clone(), key.clone());
     let outcome = match spec.task {
         None => Err("'task'".to_string()),
         Some(task) => {
@@ -145,7 +145,6 @@ async fn one(ctx: &Ctx<'_>, spec: Task, idx: usize) -> String {
             Worker::new(ctx, idx, key).run(query).await
         }
     };
-    kernel.shutdown().await;
     match outcome {
         Ok(answer) => {
             tracing::info!("worker {idx} done ({} chars): {label}", pystr::len(&answer));
@@ -158,38 +157,10 @@ async fn one(ctx: &Ctx<'_>, spec: Task, idx: usize) -> String {
     }
 }
 
-/// A worker's kernel, shut down when it's done — or, if the run is stopped
-/// mid-worker, when the worker is dropped.
-pub(super) struct Kernel {
-    kernels: Arc<crate::kernels::Kernels>,
-    key: Option<String>,
-}
-
-impl Kernel {
-    pub(super) fn new(kernels: Arc<crate::kernels::Kernels>, key: String) -> Self {
-        Kernel { kernels, key: Some(key) }
-    }
-
-    pub(super) async fn shutdown(mut self) {
-        if let Some(key) = self.key.take() {
-            self.kernels.shutdown(&key).await;
-        }
-    }
-}
-
-impl Drop for Kernel {
-    fn drop(&mut self) {
-        if let Some(key) = self.key.take() {
-            let kernels = self.kernels.clone();
-            tokio::spawn(async move { kernels.shutdown(&key).await });
-        }
-    }
-}
-
 /// A worker's tool call, its arguments checked.
 #[derive(Debug, PartialEq)]
 enum Call {
-    RunCell { code: String, timeout: std::time::Duration },
+    Run { command: String, timeout: std::time::Duration },
     ReadFile { filepath: String },
     WriteFile { filepath: String, content: String },
     ListFiles { directory: String },
@@ -211,17 +182,18 @@ enum Planned {
 struct Worker<'c, 'a> {
     ctx: &'c Ctx<'a>,
     idx: usize,
-    kernel: String,
+    /// Its own, for the model's cache.
+    key: String,
     tools: Toolset,
     steps: u32,
 }
 
 impl<'c, 'a> Worker<'c, 'a> {
-    fn new(ctx: &'c Ctx<'a>, idx: usize, kernel: String) -> Self {
+    fn new(ctx: &'c Ctx<'a>, idx: usize, key: String) -> Self {
         // The main agent's policy: a tool a human switched off doesn't come
         // back through a worker, and a gated one still asks.
         let tools = super::tools::bound_named(ctx.policy, SUBAGENT_TOOLS, Some(ctx.mcp));
-        Worker { ctx, idx, kernel, tools, steps: 0 }
+        Worker { ctx, idx, key, tools, steps: 0 }
     }
 
     async fn run(&mut self, query: String) -> Result<String, String> {
@@ -267,8 +239,8 @@ impl<'c, 'a> Worker<'c, 'a> {
             tools: &self.tools.schemas,
             blobs: &blobs,
             effort: super::effort(&ctx.agent.pool, &ctx.model, "worker", None).await,
-            // Its kernel's key: the worker's own, so its calls stay together.
-            cache_key: Some(&self.kernel),
+            // The worker's own, so its calls stay together.
+            cache_key: Some(&self.key),
         };
         // Nothing of a worker is shown as it comes.
         let mut on_delta = |_: Delta| {};
@@ -358,25 +330,28 @@ impl<'c, 'a> Worker<'c, 'a> {
     async fn run_call(&mut self, call: Call) -> Result<String, String> {
         let ctx = self.ctx;
         let pool = &ctx.agent.pool;
-        let cwd = crate::config::app_dir();
+        // Files are the workspace's; a stored artifact's relative name the
+        // checkout's, as the Python server's working directory had it.
+        let (cwd, app) = (ctx.workspace, crate::config::app_dir());
         match call {
-            Call::RunCell { code, timeout } => {
-                let cell = crate::kernels::Cell {
-                    code: &code,
+            Call::Run { command, timeout } => {
+                let cmd = crate::shell::Command {
+                    command: &command,
                     timeout,
+                    workspace: ctx.workspace,
                     conversation_id: None,
                     project_id: None,
                 };
-                ctx.agent.kernels.run(&self.kernel, &cell).await
+                ctx.agent.shell.run(&cmd).await.map(|out| out.text())
             }
-            Call::ReadFile { filepath } => files::read_file(&cwd, &filepath),
-            Call::WriteFile { filepath, content } => files::write_file(&cwd, &filepath, &content),
-            Call::ListFiles { directory } => files::list_files(&cwd, &directory),
+            Call::ReadFile { filepath } => files::read_file(cwd, &filepath),
+            Call::WriteFile { filepath, content } => files::write_file(cwd, &filepath, &content),
+            Call::ListFiles { directory } => files::list_files(cwd, &directory),
             Call::WriteArtifact { title, content, file_path, artifact_id } => {
                 let scope = artifacts::Scope {
                     pool,
                     dir: &ctx.agent.artifacts_dir,
-                    cwd: &cwd,
+                    cwd,
                     conversation_id: None,
                     message_id: None,
                 };
@@ -385,7 +360,7 @@ impl<'c, 'a> Worker<'c, 'a> {
                 Ok(written.answer)
             }
             Call::ReadArtifact { artifact_id, version } => {
-                artifacts::read(pool, &ctx.agent.artifacts_dir, &cwd, &artifact_id, version).await
+                artifacts::read(pool, &ctx.agent.artifacts_dir, &app, &artifact_id, version).await
             }
             Call::ListArtifacts { all_conversations } => artifacts::list(pool, None, all_conversations).await,
             Call::Mcp { .. } => unreachable!("an MCP call runs in tool_step"),
@@ -421,7 +396,7 @@ fn check(name: &str, args: &Value) -> Result<Call, String> {
     let empty = Map::new();
     let mut a = Args::new(args.as_object().unwrap_or(&empty));
     let call = match name {
-        "run_cell" => Call::RunCell { code: a.str("code"), timeout: a.cell_timeout() },
+        "run" => Call::Run { command: a.str("command"), timeout: a.run_timeout() },
         "read_file" => Call::ReadFile { filepath: a.str("filepath") },
         "write_file" => Call::WriteFile { filepath: a.str("filepath"), content: a.str("content") },
         "list_files" => Call::ListFiles { directory: a.str("directory") },

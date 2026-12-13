@@ -156,7 +156,7 @@ export const row = stylex.create({
   /** What the step was — a tool name, `output`, `reply`. */
   kind: {
     flexShrink: 0,
-    // Wide enough for `run_cell` / `output`, so the common rows' text lines up.
+    // Wide enough for `output` (and an old thread's `run_cell`), so the common rows' text lines up.
     minWidth: '8ch',
     fontFamily: type.mono,
     fontSize: type.tSmall,

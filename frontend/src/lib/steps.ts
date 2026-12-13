@@ -143,7 +143,10 @@ function firstLine(s: string): string | null {
   );
 }
 
-/** A `run_cell` body's leading comment if it has one, else its first statement. */
+/**
+ * A `run` command's — or an old thread's `run_cell` body's — leading comment
+ * if it has one, else its first line.
+ */
 function codeHeadline(code: string): string | null {
   const line = firstLine(code);
   return line && line.startsWith('#') ? line.replace(/^#+\s*/, '') || null : line;
@@ -159,9 +162,10 @@ export function summarizeStep(step: Step): StepSummary {
     const calls = Array.isArray(parsed?.tool_calls) ? parsed.tool_calls : [];
     if (calls[0]?.name) {
       const args = toolArgs(calls[0]);
+      const code = calls[0].name === 'run' ? args.command : args.code;
       const detail =
-        typeof args.code === 'string'
-          ? codeHeadline(args.code)
+        typeof code === 'string'
+          ? codeHeadline(code)
           : (Object.values(args).find((v): v is string => typeof v === 'string') ?? null);
       const more = calls.length > 1 ? ` +${calls.length - 1}` : '';
       return {kind: 'call', label: `${calls[0].name}${more}`, detail: detail && firstLine(detail)};

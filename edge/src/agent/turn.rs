@@ -48,8 +48,8 @@ use crate::llm::{self, Delta, Endpoints, Request};
 use crate::pyjson;
 use crate::runs::Run;
 
-/// Tool calls in a row that may fail on the server's side — a kernel that
-/// won't start, an MCP server that dropped — before the run fails with the
+/// Tool calls in a row that may fail on the server's side — a workspace that
+/// can't be made, an MCP server that dropped — before the run fails with the
 /// last one. Until then the model reads the failure and goes another way.
 const MAX_TOOL_FAILURES: u32 = 3;
 
@@ -73,7 +73,7 @@ what is done and what is left.";
 
 /// What a reply cut off at the output limit is answered with: its calls…
 const CUT_CALLS: &str = "Not run: your reply reached the output limit before this call was complete. Do it in smaller \
-pieces — several shorter cells, or a file or document written a part at a time.";
+pieces — several shorter commands, or a file or document written a part at a time.";
 /// …or, when it was text, the message after it.
 const CUT_TEXT: &str = "[Your reply was cut off at the output limit. Go on from exactly where it stopped, without \
 repeating what you already wrote.]";
@@ -133,9 +133,11 @@ pub struct Turn<'a> {
     task_id: String,
     /// The agent thread — and, for chat, the conversation.
     thread_id: String,
-    /// The conversation `run_cell`'s SDK is scoped to: `ToolContext.conversation_id`,
+    /// The conversation `run`'s SDK is scoped to: `ToolContext.conversation_id`,
     /// which only chat sets.
     conversation: Option<String>,
+    /// Where `run` commands work (`Turn::workspace`), once asked.
+    workspace: Option<std::path::PathBuf>,
     model: String,
     query: String,
     /// The files sent with a chat turn (`uploads.rs`).
@@ -205,7 +207,7 @@ impl<'a> Turn<'a> {
     }
 
     /// An automation's run, on its conversation — the run's own, or the
-    /// automation's when it is stateful — which `run_cell`'s SDK is scoped to
+    /// automation's when it is stateful — which `run`'s SDK is scoped to
     /// too. Its steps are rows of the reply it writes into
     /// (`automation::begin_conversation`).
     pub fn automation(agent: &'a Agent, job: &Job, run: Arc<Run>, spec: Spec) -> Self {
@@ -215,7 +217,7 @@ impl<'a> Turn<'a> {
         turn
     }
 
-    /// A board task's run: its conversation's thread, which `run_cell`'s SDK
+    /// A board task's run: its conversation's thread, which `run`'s SDK
     /// is scoped to too; steps announced, not written.
     pub fn board(agent: &'a Agent, job: &Job, run: Arc<Run>, spec: board::Spec) -> Self {
         let (thread, model, prompt) = (board::conversation_id(&spec.task_id), spec.model.clone(), spec.prompt.clone());
@@ -238,6 +240,7 @@ impl<'a> Turn<'a> {
             attachments: vec![],
             thread_id,
             conversation: None,
+            workspace: None,
             project_id: None,
             ephemeral: false,
             retrieved: None,
@@ -435,7 +438,7 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// A reply that hit the output limit — usually one huge cell or document
+    /// A reply that hit the output limit — usually one huge command or document
     /// written in a single call. The model is told, and tries again smaller:
     /// its calls are answered as not run, or a reply that was text is gone on
     /// with. A second in a row fails the run.
@@ -495,7 +498,7 @@ impl<'a> Turn<'a> {
         self.closing = Some(format!(
             "## Wrap up now\n\nThis run reached {limit}. This is its last reply, and no tool call in it will run. \
              Write your final answer from what you have: what is done, what is not, and where anything half-finished \
-             is (files, kernel variables, artifacts) so the work can be picked up from there."
+             is (files, artifacts) so the work can be picked up from there."
         ));
         match self.model_step(thread, bound, mcp).await {
             Ok(reply) if !reply.tool_calls.is_empty() => {
@@ -664,7 +667,7 @@ impl<'a> Turn<'a> {
         }
 
         let mut seen = compaction.messages;
-        // A cell's images, kept for a model that read them, as lines for one that can't.
+        // A command's images, kept for a model that read them, as lines for one that can't.
         if shape::has_tool_images(&seen) && !llm::sees_tool_images(&self.agent.http, &ends, &self.model).await {
             seen = shape::unseen_tool_images(seen);
         }
@@ -1207,7 +1210,7 @@ impl<'a> Turn<'a> {
     }
 
     /// The sub-agents of a run that has no conversation, deleted as it ends
-    /// (`discard_agents` in `run`): their conversations, threads and kernels.
+    /// (`discard_agents` in `run`): their conversations, threads and files.
     async fn discard_agents(&self) {
         let discarded = async {
             let ids: Vec<String> = sqlx::query_scalar(
@@ -1221,7 +1224,7 @@ impl<'a> Turn<'a> {
                 let teardown = crate::gql::conversation::delete_conversation(&mut tx, &id, &self.agent.artifacts_dir).await?;
                 tx.commit().await?;
                 if let Some(teardown) = teardown {
-                    teardown.finish(&self.agent.kernels).await;
+                    teardown.finish().await;
                 }
             }
             Ok::<_, sqlx::Error>(())
@@ -1348,23 +1351,38 @@ impl<'a> Turn<'a> {
     /// the model is told of (`tool_failed`).
     async fn run_native(&mut self, thread: &mut Thread, native: Native) -> Result<Content, String> {
         match native {
-            Native::RunCell { code, timeout } => self.run_cell(thread, &code, timeout).await,
+            Native::Run { command, timeout } => self.run_command(thread, &command, timeout).await,
             other => self.run_text_tool(thread, other).await.map(Content::Text),
         }
     }
 
-    /// `run_cell`: what the cell put out. The images it showed ride after
-    /// the text as image parts, their bytes `transcript_blobs` rows, when
-    /// the model reads images in a tool result and the call has room for
-    /// them (`image_room`); otherwise each is a line of the text.
-    async fn run_cell(&mut self, thread: &mut Thread, code: &str, timeout: std::time::Duration) -> Result<Content, String> {
-        let cell = crate::kernels::Cell {
-            code,
+    /// Where this turn's `run` commands work: its conversation's workspace
+    /// — a sub-agent's, its top-level conversation's.
+    async fn workspace(&mut self) -> std::path::PathBuf {
+        if let Some(workspace) = &self.workspace {
+            return workspace.clone();
+        }
+        let owner = self.conversation.clone().unwrap_or_else(|| self.thread_id.clone());
+        let workspace = self.agent.shell.workspace(&owner).await;
+        self.workspace = Some(workspace.clone());
+        workspace
+    }
+
+    /// `run`: what the command put out. The images it wrote under
+    /// `$JARVIS_OUT` ride after the text as image parts, their bytes
+    /// `transcript_blobs` rows, when the model reads images in a tool result
+    /// and the call has room for them (`image_room`); otherwise each is a
+    /// line of the text.
+    async fn run_command(&mut self, thread: &mut Thread, command: &str, timeout: std::time::Duration) -> Result<Content, String> {
+        let workspace = self.workspace().await;
+        let cmd = crate::shell::Command {
+            command,
             timeout,
+            workspace: &workspace,
             conversation_id: self.conversation.as_deref(),
             project_id: self.project_id.as_deref(),
         };
-        let output = self.agent.kernels.run_with_images(&self.thread_id, &cell).await?;
+        let output = self.agent.shell.run(&cmd).await?;
         if !output.has_images() || !llm::sees_tool_images(&self.agent.http, &Endpoints::from_env(), &self.model).await {
             return Ok(Content::Text(output.text()));
         }
@@ -1397,7 +1415,7 @@ impl<'a> Turn<'a> {
                 Ok(tools::todos_written(items.len()))
             }
             Native::WriteArtifact { title, content, file_path, artifact_id } => {
-                let cwd = crate::config::app_dir();
+                let cwd = self.workspace().await;
                 let scope = super::artifacts::Scope {
                     pool: self.pool(),
                     dir: &self.agent.artifacts_dir,
@@ -1437,9 +1455,9 @@ impl<'a> Turn<'a> {
                 Err(answer) => Ok(answer),
             },
             Native::AskUser { question, options, multi_select } => self.ask_user(&question, &options, multi_select).await,
-            Native::ReadFile { filepath } => super::files::read_file(&crate::config::app_dir(), &filepath),
-            Native::WriteFile { filepath, content } => super::files::write_file(&crate::config::app_dir(), &filepath, &content),
-            Native::ListFiles { directory } => super::files::list_files(&crate::config::app_dir(), &directory),
+            Native::ReadFile { filepath } => super::files::read_file(&self.workspace().await, &filepath),
+            Native::WriteFile { filepath, content } => super::files::write_file(&self.workspace().await, &filepath, &content),
+            Native::ListFiles { directory } => super::files::list_files(&self.workspace().await, &directory),
             Native::ReadArtifact { artifact_id, version } => {
                 let cwd = crate::config::app_dir();
                 super::artifacts::read(self.pool(), &self.agent.artifacts_dir, &cwd, &artifact_id, version).await
@@ -1447,7 +1465,7 @@ impl<'a> Turn<'a> {
             Native::ListArtifacts { all_conversations } => {
                 super::artifacts::list(self.pool(), self.conversation.as_deref(), all_conversations).await
             }
-            Native::RunCell { .. } => unreachable!("runs in run_native"),
+            Native::Run { .. } => unreachable!("runs in run_native"),
             Native::Mcp { .. }
             | Native::Remember { .. }
             | Native::RunAgents { .. }
@@ -1999,11 +2017,11 @@ pub(super) fn lc_blocks(parts: &[Part]) -> Value {
 const MAX_CALL_IMAGES: usize = 20;
 const MAX_CALL_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
-/// What room the next call to `model` has for a cell's images: the caps,
+/// What room the next call to `model` has for a command's images: the caps,
 /// less the images the history already sends it — those in the view
 /// `per_call_for` leaves (every one, for a model that preserves thinking,
 /// whose history only grows; a collapsed tool group takes its images with it).
-fn image_room(model: &str, messages: &[Message], blobs: &llm::Blobs) -> crate::kernels::Room {
+fn image_room(model: &str, messages: &[Message], blobs: &llm::Blobs) -> crate::shell::Room {
     let (mut images, mut bytes) = (0, 0);
     for m in llm::compact::per_call_for(model, messages.to_vec()) {
         let Content::Parts(parts) = &m.content else { continue };
@@ -2015,7 +2033,7 @@ fn image_room(model: &str, messages: &[Message], blobs: &llm::Blobs) -> crate::k
             }
         }
     }
-    crate::kernels::Room {
+    crate::shell::Room {
         images: MAX_CALL_IMAGES.saturating_sub(images),
         bytes: MAX_CALL_IMAGE_BYTES.saturating_sub(bytes),
     }
@@ -2025,7 +2043,7 @@ pub(super) fn tools_step_data(results: &[Message]) -> String {
     let entries: Vec<Value> = results
         .iter()
         .map(|m| {
-            // `str(msg.content)[:400]`; a result with images (`run_cell`'s)
+            // `str(msg.content)[:400]`; a result with images (`run`'s)
             // is its text, which names them — not a repr of the parts.
             let output = match &m.content {
                 Content::Text(s) => s.chars().take(400).collect::<String>(),

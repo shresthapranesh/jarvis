@@ -1,6 +1,6 @@
 """The `jarvis` SDK's calls that go through the server.
 
-`search_memory` embeds its query in the server (`searchMemory`): the kernel
+`search_memory` embeds its query in the server (`searchMemory`): the SDK
 has no embedding client of its own. Its answer is the one the SDK computed
 itself before — numpy's cosine over the stored facts, best first, to four
 places.

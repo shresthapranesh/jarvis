@@ -12,7 +12,7 @@ import {refreshPendingApprovals} from './usePendingApprovals';
 import {refreshRunningTasks} from './useRunningTasks';
 
 // One navigation of the persistent browser (tools/browser.py), announced by
-// the kernel through the browserActivity mutation. `phase` going to done/error
+// the agent's script through the browserActivity mutation. `phase` going to done/error
 // is what stops the chip pulsing — the browser itself stays up either way.
 export interface BrowserStep {
   url: string;

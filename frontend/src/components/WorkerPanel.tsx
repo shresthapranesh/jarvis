@@ -10,7 +10,7 @@ const RESULT_PREVIEW = 280;
 
 // Describe what a worker is doing right now. Running workers reuse
 // describeStep() — worker_step events carry the same node/data shape as
-// main-agent steps, so "Calling run_cell(…)" / "Ran read_file(…)" labels
+// main-agent steps, so "Calling run(…)" / "Ran read_file(…)" labels
 // come for free.
 function workerActivity(w: WorkerInfo): string {
   if (w.status === 'error') return 'Failed';

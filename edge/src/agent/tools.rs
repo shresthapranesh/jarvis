@@ -4,7 +4,7 @@
 //! `convert_to_openai_tool`, now the source — so a conversation's cached
 //! prefix stayed byte-stable when it moved over from Python.
 //!
-//! The bound tools are `run_cell`, `write_artifact`, the todo tools,
+//! The bound tools are `run`, `write_artifact`, the todo tools,
 //! `remember`, `spawn_workers` (`workers.rs`, whose workers' tools are in
 //! `tools.json` too), `run_workflow` (`workflow/`), the board tools on a
 //! board run, `ask_user` in a web chat, and the `always` MCP servers' tools (whose schemas are
@@ -97,7 +97,7 @@ pub struct Toolset {
 pub fn bound_for(policy: &Policy, board: bool, agents: bool, mcp: &crate::mcp::Snapshot) -> Toolset {
     let board_tools: &[&str] = if board { &["complete_task", "block_task"] } else { &[] };
     let delegate: &[&str] = if agents { &["run_agents", "check_agents"] } else { &["spawn_workers"] };
-    let names: Vec<&str> = ["run_cell", "write_artifact", "write_todos", "set_todo_status"]
+    let names: Vec<&str> = ["run", "write_artifact", "write_todos", "set_todo_status"]
         .iter()
         .chain(delegate)
         .chain(&["run_workflow"])
@@ -150,7 +150,7 @@ impl Toolset {
 /// A call the edge runs itself, its arguments checked.
 #[derive(Debug, PartialEq)]
 pub enum Native {
-    RunCell { code: String, timeout: Duration },
+    Run { command: String, timeout: Duration },
     WriteTodos { todos: Vec<String> },
     SetTodoStatus { index: i64, status: String },
     Remember { text: String, kind: String, topic: Option<String> },
@@ -276,7 +276,7 @@ fn native(name: &str, args: &Value) -> Result<Native, String> {
     };
     let mut a = Args::new(obj);
     let call = match name {
-        "run_cell" => Native::RunCell { code: a.str("code"), timeout: a.cell_timeout() },
+        "run" => Native::Run { command: a.str("command"), timeout: a.run_timeout() },
         "write_todos" => Native::WriteTodos { todos: a.str_list("todos") },
         "set_todo_status" => {
             Native::SetTodoStatus { index: a.int("index"), status: a.choice("status", &["pending", "in_progress", "done"]) }
@@ -456,12 +456,12 @@ impl<'v> Args<'v> {
         }
     }
 
-    /// `run_cell`'s `timeout`: whole seconds, `CELL_TIMEOUT` when absent,
-    /// held between 1 s and `kernels::MAX_TIMEOUT` rather than refused.
-    pub fn cell_timeout(&mut self) -> Duration {
+    /// `run`'s `timeout`: whole seconds, `shell::DEFAULT_TIMEOUT` when
+    /// absent, held between 1 s and `shell::MAX_TIMEOUT` rather than refused.
+    pub fn run_timeout(&mut self) -> Duration {
         match self.opt_int("timeout") {
-            None => CELL_TIMEOUT,
-            Some(secs) => Duration::from_secs(secs.clamp(1, crate::kernels::MAX_TIMEOUT.as_secs() as i64) as u64),
+            None => RUN_TIMEOUT,
+            Some(secs) => Duration::from_secs(secs.clamp(1, crate::shell::MAX_TIMEOUT.as_secs() as i64) as u64),
         }
     }
 
@@ -615,8 +615,8 @@ fn py_repr_str(s: &str) -> String {
     format!("'{s}'")
 }
 
-/// `DEFAULT_CELL_TIMEOUT`: a cell's when `run_cell` gives no `timeout`.
-pub const CELL_TIMEOUT: Duration = Duration::from_secs(60);
+/// A command's when `run` gives no `timeout`.
+pub const RUN_TIMEOUT: Duration = crate::shell::DEFAULT_TIMEOUT;
 
 #[cfg(test)]
 mod tests {
@@ -635,15 +635,15 @@ mod tests {
         let policy = Policy::default();
         let tools = bound_for(&policy, false, true, &no_mcp());
         let steps = plan(
-            &[call("run_cell", json!({"code": "1"})), call("nope", json!({})), call("write_todos", json!({"todos": ["a"]}))],
+            &[call("run", json!({"command": "1"})), call("nope", json!({})), call("write_todos", json!({"todos": ["a"]}))],
             &tools,
             &policy,
         );
-        assert_eq!(steps[0], Step::Run(Native::RunCell { code: "1".into(), timeout: CELL_TIMEOUT }));
+        assert_eq!(steps[0], Step::Run(Native::Run { command: "1".into(), timeout: RUN_TIMEOUT }));
         assert_eq!(
             steps[1],
             Step::Refused(
-                "Error: nope is not a valid tool, try one of [run_cell, write_artifact, write_todos, set_todo_status, \
+                "Error: nope is not a valid tool, try one of [run, write_artifact, write_todos, set_todo_status, \
                  run_agents, check_agents, run_workflow, remember]."
                     .into()
             )
@@ -662,12 +662,12 @@ mod tests {
         );
         // Pydantic's lax reading: extra keys ignored, a numeric string an integer.
         assert_eq!(
-            plan_one(call("run_cell", json!({"code": "1", "extra": true})), &tools, &policy),
-            Step::Run(Native::RunCell { code: "1".into(), timeout: CELL_TIMEOUT })
+            plan_one(call("run", json!({"command": "1", "extra": true})), &tools, &policy),
+            Step::Run(Native::Run { command: "1".into(), timeout: RUN_TIMEOUT })
         );
-        // A cell's own timeout, held between a second and the ceiling.
-        let timeout = |t: Value| match plan_one(call("run_cell", json!({"code": "1", "timeout": t})), &tools, &policy) {
-            Step::Run(Native::RunCell { timeout, .. }) => timeout.as_secs(),
+        // A command's own timeout, held between a second and the ceiling.
+        let timeout = |t: Value| match plan_one(call("run", json!({"command": "1", "timeout": t})), &tools, &policy) {
+            Step::Run(Native::Run { timeout, .. }) => timeout.as_secs(),
             other => panic!("{other:?}"),
         };
         assert_eq!((timeout(json!(300)), timeout(json!("90")), timeout(json!(null))), (300, 90, 60));
@@ -725,8 +725,8 @@ mod tests {
              status: Input should be 'pending', 'in_progress' or 'done'\n Please fix the error and try again."
         );
         assert_eq!(
-            refused(call("run_cell", json!({}))),
-            "Error invoking tool 'run_cell' with kwargs {} with error:\n code: Field required\n Please fix the error and try again."
+            refused(call("run", json!({}))),
+            "Error invoking tool 'run' with kwargs {} with error:\n command: Field required\n Please fix the error and try again."
         );
         assert!(refused(call("run_workflow", json!({"workflow_id": "w", "inputs_json": {"a": 1}}))).contains("inputs_json: Input should be a valid string"));
         assert!(refused(call("run_agents", json!({"tasks": [{"task": 1}]}))).contains("tasks: Input should be a list of objects"));
@@ -740,8 +740,8 @@ mod tests {
             })
         );
         assert!(refused(call("write_todos", json!({"todos": ["a", 2]}))).contains("todos.1: Input should be a valid string"));
-        assert!(refused(call("run_cell", json!("print(1)"))).contains("Input should be a valid dictionary"));
-        assert!(refused(call("run_cell", json!({"code": "1", "timeout": "long"}))).contains("timeout: Input should be a valid integer"));
+        assert!(refused(call("run", json!("ls"))).contains("Input should be a valid dictionary"));
+        assert!(refused(call("run", json!({"command": "1", "timeout": "long"}))).contains("timeout: Input should be a valid integer"));
     }
 
     fn plan_one(c: ToolCall, tools: &Toolset, policy: &Policy) -> Step {
@@ -753,15 +753,15 @@ mod tests {
         let policy = Policy {
             entries: serde_json::from_value(json!({
                 "bound:remember": {"enabled": false},
-                "bound:run_cell": {"approval": true},
+                "bound:run": {"approval": true},
             }))
             .unwrap(),
             ..Default::default()
         };
         let tools = bound_for(&policy, false, true, &no_mcp());
         assert!(!tools.schemas.iter().any(|t| t.name == "remember"));
-        let gated = plan_one(call("run_cell", json!({"code": "1"})), &tools, &policy);
-        assert_eq!(gated, Step::Gated(Native::RunCell { code: "1".into(), timeout: CELL_TIMEOUT }));
+        let gated = plan_one(call("run", json!({"command": "1"})), &tools, &policy);
+        assert_eq!(gated, Step::Gated(Native::Run { command: "1".into(), timeout: RUN_TIMEOUT }));
     }
 
     #[test]
@@ -783,7 +783,7 @@ mod tests {
         assert_eq!(names.last(), Some(&"issue"));
         assert!(!names.contains(&"pr") && !names.contains(&"hidden"));
         assert_eq!(policy.key_for("issue"), "mcp:gh/issue");
-        assert_eq!(policy.key_for("run_cell"), "bound:run_cell");
+        assert_eq!(policy.key_for("run"), "bound:run");
         let args = json!({"title": "t"});
         assert_eq!(
             plan_one(call("issue", args.clone()), &tools, &policy),

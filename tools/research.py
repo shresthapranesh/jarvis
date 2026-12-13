@@ -1,9 +1,10 @@
-"""Web research helpers — preloaded into every run_cell kernel (edge/src/kernels/).
+"""Web research helpers — `from tools.research import search, read, read_many`
+in the agent's Python (a `run` command, edge/src/shell/).
 
 These are NOT bound tools. They are plain sync functions the agent
-calls from Python cells (`search("...")`, `read(url)`), keeping web research
-code-first and composable: results land in kernel variables and feed straight
-into later cells.
+calls from its scripts (`search("...")`, `read(url)`), keeping web research
+code-first and composable: results land in variables and files and feed
+straight into the next step.
 
 `search` uses an API-backed provider when a key is present — Tavily
 (TAVILY_API_KEY) or Brave Search (BRAVE_API_KEY), in that order — and falls
@@ -15,17 +16,19 @@ request and a client-side-rendered page look the same from here, and one rung
 answers both. A PDF is extracted page by page (pypdf, imported only when one
 arrives), text and JSON come back as they are, and any other binary is named
 rather than read. `read_many` reads several URLs at once. Extracted text is
-kept briefly per kernel, so a longer or later window of the same page is not
-fetched again.
+kept briefly on disk (`$WORK_DIR/cache/read/`), so a longer or later window of
+the same page — in this script or the next — is not fetched again.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import threading
 import time
-from collections import OrderedDict
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -51,14 +54,15 @@ _ERROR_CAP = 160
 _TEXT_DOWNLOAD_CAP = 10 * 1024 * 1024
 _PDF_DOWNLOAD_CAP = 40 * 1024 * 1024
 _SNIFF_BYTES = 1024
-# Wall-clock budgets inside one cell's 60 s: the whole body download, and
+# Wall-clock budgets inside one `run` call's 60 s: the whole body download, and
 # PDF text extraction (pypdf is pure Python — a long report takes seconds).
 _DOWNLOAD_DEADLINE = 25.0
 _PDF_EXTRACT_DEADLINE = 20.0
 
-# The per-kernel cache of extracted full text, keyed by URL. Small on purpose:
-# kernels run on low-RAM machines, and this exists so a longer window, the
-# next part, or a repeat read of a page just read costs nothing.
+# The cache of extracted full text, keyed by URL, on disk so it outlives the
+# script that read the page (each `run` call is a fresh process). Small on
+# purpose: this exists so a longer window, the next part, or a repeat read of
+# a page just read costs nothing.
 _CACHE_TTL = 15 * 60
 _CACHE_ENTRIES = 32
 _CACHE_CHARS = 16_000_000
@@ -66,7 +70,7 @@ _CACHE_CHARS = 16_000_000
 _DEFAULT_MAX_CHARS = 12_000
 _READ_MANY_WORKERS = 6
 
-# One real browser serves the whole kernel: `read_many`'s threads queue for it
+# One real browser serves the whole process: `read_many`'s threads queue for it
 # rather than drive its tabs at once.
 _BROWSER_LOCK = threading.Lock()
 
@@ -218,7 +222,7 @@ def _kind(content_type: str, url: str, head: bytes) -> str:
 
 class _Body:
     """What `_fetch` read. A plain class, not a NamedTuple or dataclass: those
-    cost import time on every kernel start."""
+    cost import time in every script that imports this."""
 
     __slots__ = ("kind", "content_type", "data", "encoding", "size", "complete")
 
@@ -296,8 +300,8 @@ def _size(n: int | None) -> str:
 def _pdf_text(data: bytes) -> tuple[str, int, bool]:
     """A PDF's text page by page: (text, page count, any text found).
 
-    pypdf is imported here, not at module level: kernels import this module
-    at boot, and most reads are not PDFs.
+    pypdf is imported here, not at module level: every script that reads the
+    web imports this module, and most reads are not PDFs.
     """
     from io import BytesIO
 
@@ -412,64 +416,140 @@ def _read_full(url: str, browser: bool) -> _Read:
         hint = (
             " If the site blocks automation, retry with read(url, browser=True) to go "
             "through a real logged-in browser, or drive the page yourself: "
-            "`from tools.browser import apage` then `async with apage() as tab:` "
-            "(async — this kernel runs an event loop)."
+            "`from tools.browser import page` then `with page() as tab:` "
+            "(Playwright's sync API)."
         ) if not browser else ""
         return _Read(f"No readable text extracted from {url!r}.{detail}{hint}", False, False)
     # A rung that failed on the way may have cost text: don't keep it.
     return _Read(text, not errors, via_browser)
 
 
-# ── The per-kernel cache ─────────────────────────────────────────────────────
+# ── The cache ────────────────────────────────────────────────────────────────
+# One file per URL, `<sha256 of the url>.txt`: a JSON header line (url, when
+# it was read, whether the browser made it, its length), then the text. Written
+# to a temporary name and renamed into place, so a reader in another process
+# sees a whole entry or none. A hit touches the file: the oldest by mtime goes
+# first when the caps are past.
 
-_cache: OrderedDict[str, tuple[float, str, bool]] = OrderedDict()
-_cache_chars = 0
+# Tests point this elsewhere; None is `$WORK_DIR/cache/read`.
+_cache_root: Path | None = None
 _cache_lock = threading.Lock()
+
+
+def _cache_dir() -> Path:
+    if _cache_root is not None:
+        return _cache_root
+    work = os.environ.get("WORK_DIR") or str(Path.home() / ".jarvis")
+    return Path(work) / "cache" / "read"
+
+
+def _cache_path(url: str) -> Path:
+    return _cache_dir() / (hashlib.sha256(url.encode("utf-8", "surrogatepass")).hexdigest() + ".txt")
+
+
+def _cache_header(path: Path) -> dict | None:
+    """An entry's header, or None for one that can't be read."""
+    try:
+        with open(path, "rb") as f:
+            return json.loads(f.readline())
+    except (OSError, ValueError):
+        return None
 
 
 def _cache_get(url: str, browser: bool) -> str | None:
     """Fresh text for `url`. An explicit browser read takes only text the
     browser produced — asking for it means the plain fetch wasn't good enough."""
-    with _cache_lock:
-        entry = _cache.get(url)
-        if entry is None:
-            return None
-        stamp, text, via_browser = entry
-        if time.monotonic() - stamp > _CACHE_TTL:
-            _cache_drop(url)
-            return None
-        if browser and not via_browser:
-            return None
-        _cache.move_to_end(url)
-        return text
-
-
-def _cache_drop(url: str) -> None:
-    """Remove one entry. Caller holds `_cache_lock`."""
-    global _cache_chars
-    entry = _cache.pop(url, None)
-    if entry is not None:
-        _cache_chars -= len(entry[1])
+    path = _cache_path(url)
+    try:
+        with open(path, "rb") as f:
+            header = json.loads(f.readline())
+            body = f.read()
+    except (OSError, ValueError):
+        return None
+    if header.get("url") != url:
+        return None
+    if time.time() - float(header.get("stamp", 0)) > _CACHE_TTL:
+        path.unlink(missing_ok=True)
+        return None
+    if browser and not header.get("browser"):
+        return None
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+    return body.decode("utf-8", "surrogatepass")
 
 
 def _cache_put(url: str, text: str, via_browser: bool) -> None:
-    global _cache_chars
+    path = _cache_path(url)
+    if len(text) > _CACHE_CHARS:
+        path.unlink(missing_ok=True)
+        return
+    header = {"url": url, "stamp": time.time(), "browser": via_browser, "chars": len(text)}
+    data = json.dumps(header).encode() + b"\n" + text.encode("utf-8", "surrogatepass")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.debug("read cache: can't write %s: %s", path, exc)
+        return
     with _cache_lock:
-        _cache_drop(url)
-        if len(text) > _CACHE_CHARS:
-            return
-        _cache[url] = (time.monotonic(), text, via_browser)
-        _cache_chars += len(text)
-        while len(_cache) > _CACHE_ENTRIES or _cache_chars > _CACHE_CHARS:
-            _, (_, old, _) = _cache.popitem(last=False)
-            _cache_chars -= len(old)
+        _cache_trim()
+
+
+def _cache_entries() -> list[tuple[float, Path, int]]:
+    """(mtime, path, chars) of each live entry, oldest first; expired ones
+    and a crashed writer's leftovers removed on the way."""
+    entries = []
+    now = time.time()
+    try:
+        paths = list(_cache_dir().iterdir())
+    except OSError:
+        return []
+    for path in paths:
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if path.name.endswith(".tmp"):
+            if now - mtime > 3600:
+                path.unlink(missing_ok=True)
+            continue
+        header = _cache_header(path)
+        if header is None or now - float(header.get("stamp", 0)) > _CACHE_TTL:
+            path.unlink(missing_ok=True)
+            continue
+        entries.append((mtime, path, int(header.get("chars", 0))))
+    entries.sort()
+    return entries
+
+
+def _cache_trim() -> None:
+    """Drop the oldest entries past the caps."""
+    entries = _cache_entries()
+    total = sum(chars for _, _, chars in entries)
+    while entries and (len(entries) > _CACHE_ENTRIES or total > _CACHE_CHARS):
+        _, path, chars = entries.pop(0)
+        path.unlink(missing_ok=True)
+        total -= chars
+
+
+def _cache_usage() -> tuple[int, int]:
+    """(entries, chars) the cache holds."""
+    entries = _cache_entries()
+    return len(entries), sum(chars for _, _, chars in entries)
 
 
 def _cache_clear() -> None:
-    global _cache_chars
     with _cache_lock:
-        _cache.clear()
-        _cache_chars = 0
+        try:
+            paths = list(_cache_dir().iterdir())
+        except OSError:
+            return
+        for path in paths:
+            path.unlink(missing_ok=True)
 
 
 def _window(text: str, max_chars: int, offset: int) -> str:
@@ -564,10 +644,10 @@ def read_many(
         futures = {u: pool.submit(one, u) for u in order}
         return {u: f.result() for u, f in futures.items()}
     finally:
-        # Not `with`: its exit waits for every read, and an interrupted cell
-        # (the 60 s limit) must come back now, not after the slowest URL.
+        # Not `with`: its exit waits for every read, and an interrupted call
+        # must come back now, not after the slowest URL.
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-# Reachable from a kernel that preloaded only `read`.
+# Reachable from a script that imported only `read`.
 setattr(read, "many", read_many)  # noqa: B010

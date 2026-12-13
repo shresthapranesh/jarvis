@@ -21,7 +21,7 @@ async fn two() -> Edge {
     edge
 }
 
-/// `sendToConversation` as the SDK calls it from `sender`'s kernel.
+/// `sendToConversation` as the SDK calls it from a `run` command in `sender`.
 async fn send(edge: &Edge, sender: Option<&str>, to: &str, message: &str) -> Value {
     let mut headers = vec![("X-Jarvis-Caller", "agent")];
     if let Some(sender) = sender {

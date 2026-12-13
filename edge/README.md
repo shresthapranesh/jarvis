@@ -3,16 +3,15 @@
 The jarvis server and command line, in Rust: the GraphQL API and its live
 streams, the agent loop that runs every chat turn, automation, board task and
 workflow, the scheduler, the Telegram and Discord bots, MCP, the live browser
-view and the REST routes. Only the agent's notebook kernels run Python — the
-agent writes Python in `run_cell`, and the `jarvis` SDK it calls there
-(`tools/sdk.py`) is Python; it reads the database read-only and asks this
-server for everything else.
+view and the REST routes. Python is only what the agent's `run` commands
+import — the `jarvis` SDK (`tools/sdk.py`), the web and the browser; the SDK
+reads the database read-only and asks this server for everything else.
 
 ```
 browser / SDK / bots ──▶ jarvis-edge :8000 ──▶ SQLite (database.db)
                                 │
                                 ├──▶ model providers, MCP servers, the browser (CDP)
-                                └──▶ ipykernel processes (the agent's notebooks)
+                                └──▶ the agent's `run` commands (sh, python)
 ```
 
 It began as an edge in front of the Python server, taking over one operation
@@ -30,10 +29,10 @@ cd edge && JARVIS_APP_DIR=.. cargo run
 |---|---|---|
 | `JARVIS_EDGE_BIND` | `127.0.0.1:8000` | listen address |
 | `JARVIS_EDGE_LOG` | `info` | `error`…`trace` |
-| `DATABASE_URL` / `WORK_DIR` | `$WORK_DIR/database.db`, `WORK_DIR` `~/.jarvis` | the database file — the kernels' SDK finds it the same way |
+| `DATABASE_URL` / `WORK_DIR` | `$WORK_DIR/database.db`, `WORK_DIR` `~/.jarvis` | the database file — the SDK in a `run` command is given it absolute |
 | `ARTIFACTS_DIR` | `$WORK_DIR/artifacts` | artifact files |
-| `JARVIS_APP_DIR` | the current directory | the jarvis checkout: the Python kernels run on (`tools/`, `.venv`), and `static/dist`, the SPA served here |
-| `JARVIS_KERNEL_PYTHON` | `$JARVIS_APP_DIR/.venv/bin/python`, else `python3` | the interpreter kernels and code automations run on |
+| `JARVIS_APP_DIR` | the current directory | the jarvis checkout: what the agent's Python imports (`tools/`, `.venv`), and `static/dist`, the SPA served here |
+| `JARVIS_PYTHON` (or `JARVIS_KERNEL_PYTHON`) | `$JARVIS_APP_DIR/.venv/bin/python`, else `python3` | `python` in the agent's commands, and what code automations run on |
 | `JARVIS_RUN_JOBS` | on | `0` queues runs without running them — for tests that look at what a write queued |
 
 The built-in model list (`src/builtin_models.json`) and the system prompt
@@ -168,57 +167,58 @@ its token is set (`TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`).
 - `TELEGRAM_API_URL`, `DISCORD_API_URL` and `DISCORD_GATEWAY_URL` point the
   bots at another server; the tests' fake uses them.
 
-## The kernels (`src/kernels/`)
+## The `run` tool (`src/shell/`)
 
-The agent's notebooks — one `ipykernel` per session key (a conversation, or a
-worker's own key), started on its first cell — are the server's children. A
-port of `core/kernels.py`;
+The agent's one execution tool: a shell command per call, nothing held
+between calls — state lives in files. It replaced the per-conversation
+`ipykernel` (`PYTHON_EXIT.md`, phase 1).
 
-- **The wire** (`wire.rs`, `kernel.rs`): the Jupyter messaging protocol over
-  ZeroMQ — the pure-Rust `zeromq` crate, so no libzmq to build — on `ipc`
-  sockets, HMAC-SHA256 signed. A kernel is `python -m ipykernel_launcher -f
-  <connection file>` in its own process group, with `JPY_PARENT_PID` so it
-  exits if the edge is killed. Ready means a `kernel_info_request` answered on
-  shell *and* seen on iopub (a late subscriber misses what came before).
-- **The interpreter** is `JARVIS_KERNEL_PYTHON`, else `$JARVIS_APP_DIR/.venv/bin/python`,
-  else `python3`; the kernel runs in the checkout with it on `sys.path`, and
-  `JARVIS_API_URL` pointed at this edge unless already set.
-- **As `core/kernels.py` does it**: the `search`/`read` + `jarvis` preload (now
-  `from tools.preload import *`, with `httpx`, `datetime`, `subprocess`), the
-  SDK scoped per conversation and project, output assembled the same way
-  (streams, results, a note for rich output, ANSI-free tracebacks, 30,000
-  characters), a 60 s timeout that interrupts (SIGINT to the group) and keeps
-  the session, held while a tool approval for the conversation is open (the
-  `approvals` row, up to 30 minutes), 12 live kernels at most (least recently
-  used goes), and one idle 30 minutes reaped.
-- **The edge's own**: `run_cell` takes a `timeout` (1–600 s); a timed-out
-  result says how to give work more room. The cap and the idle timeout are
-  `JARVIS_MAX_KERNELS` / `JARVIS_KERNEL_IDLE_TIMEOUT`; a sub-agent's kernel
-  goes after `JARVIS_SUBAGENT_KERNEL_IDLE_TIMEOUT` (300 s) once no job of its
-  conversation is pending or running; the reaper never takes one with a cell
-  in it, and the cap takes an idle one before a busy one. The reaper checks every
-  half of the shorter timeout (at most 10 minutes). A kernel started again
-  after cells ran in its last one says so on its first cell.
-- **A cell whose run stops** is interrupted; the session's next cell first
-  waits for that interrupt to land. A request the kernel receives before it
-  has raised is aborted (`stop_on_error`) and would read as no output at all
-  — Python's cancel path has that race.
-- **`--kernel-cells`** drives the kernels from stdin, one JSON command per
-  line (`{key, code, timeout?, conversation_id?, project_id?}` or
-  `{shutdown: key}`); `tests/test_edge_kernels.py` compares it with
-  `core/kernels.py`'s recorded output.
-- **Departures**, named in `tests/test_edge_kernels.py`: stdin is never
-  offered, so `input()` raises at once (Python's client offered it with nobody
-  to answer, and the cell hung until its timeout); output past 30,000
-  characters keeps its head and its tail around a note of how many were cut
-  (Python kept the head, losing the traceback or result at the end).
-- **Images** (`Output`, `run_with_images`): a `display_data` or
-  `execute_result` PNG/JPEG is kept beside the text — at most 4 a cell, each
-  ≤ 1.5 MB decoded and ≤ 8000 px a side, its type read from its bytes — and
-  `seen` names each in the text where it was shown. Only a chat, automation,
-  board or sub-agent turn asks for them (`turn.rs: run_cell`); `run` and
-  `--kernel-cells` give today's text, an image a `[image/png output — not
-  shown as text]` line.
+- **The command** is `/bin/sh -c <command>` in a process group of its own,
+  stdin closed, stdout and stderr one pipe, so they interleave as written.
+  `timeout` is 1–600 s (default 60). Past it the group is killed — with it
+  anything the command started — and so it is when the command exits (what it
+  left in the background) and when its call is dropped (a stopped run).
+  `jarvis.start_job` starts work that outlives the call, in a session of its
+  own. A timed-out result says how to give work more room.
+- **The approval hold**: past its timeout, a command keeps going while a tool
+  approval for its conversation is open (the `approvals` row, polled every
+  5 s, up to 30 minutes) — the SDK blocks on one inside the command.
+- **The workspace** (`workspace.rs`) is the working directory:
+  `$WORK_DIR/workspaces/<conversation id>/`, kept across calls and turns.
+  A sub-agent works in its top-level conversation's (its `parent_id`s
+  followed up), so work is handed over by file. A run with no conversation (a
+  workflow agent node outside a workflow's run, `jarvis-edge run`) works in a
+  `tmp-<uuid>` one removed when it ends; a workflow node's workers share the
+  node's. A workspace goes with its conversation (`Teardown::finish`); at
+  start the sweep removes one whose conversation is gone, and a `tmp-` one
+  untouched for a day. `read_file` / `write_file` / `list_files` and
+  `write_artifact`'s relative `file_path` resolve against it too.
+- **The environment**: the server's, plus `JARVIS_CONVERSATION_ID` /
+  `JARVIS_PROJECT_ID` (the SDK's scope, unset when there is none),
+  `JARVIS_API_URL` (this server unless already set), `JARVIS_OUT`
+  (`<workspace>/out`, made), `WORK_DIR` / `DATABASE_URL` / `ARTIFACTS_DIR`
+  made absolute (`Config::command_env` — the command doesn't run where the
+  server started), `PYTHONPATH` = the checkout and its `tools/` (so
+  `from tools.research import …` and `import jarvis`, `tools/jarvis.py`),
+  `PYTHONUNBUFFERED=1`, `MPLBACKEND=Agg`, and the venv's `bin` first on
+  `PATH` when the interpreter (`JARVIS_PYTHON`, else the older
+  `JARVIS_KERNEL_PYTHON`, else `$JARVIS_APP_DIR/.venv/bin/python`, else
+  `python3`) is a venv's.
+- **Output** (`output.rs`): ANSI colours stripped, past 30,000 characters
+  its head and tail around a note of how many were cut (held as the first
+  and last 256 KB as it streams), `[exit code N]` / `[killed by signal N]`
+  after it, `(no output)` for none.
+- **Images**: the PNG/JPEG files the command created or changed under
+  `$JARVIS_OUT` (newest last, 12 named at most) are kept beside the text — at
+  most 4 a call, each ≤ 1.5 MB and ≤ 8000 px a side, its type read from its
+  bytes — and `seen` names each by its path in the workspace. Only a chat,
+  automation, board or sub-agent turn asks for them (`turn.rs:run_command`);
+  the workflow agent node and workers give a `[out/x.png: image/png — not
+  shown here]` line.
+- **Old threads** keep their `run_cell` calls and results (an append-only
+  history can't be rewritten); no stub is declared — a provider takes a call
+  to a tool that isn't bound, and a model that calls `run_cell` now is told
+  it isn't a valid tool and which are.
 
 ## MCP (`src/mcp/`)
 
@@ -301,7 +301,7 @@ Every chat turn, automation run, board task and workflow run.
   Steps are announced but not written as rows, no plan reset, no throughput,
   the automation budget. The prompt's id is derived from the run, so a
   re-claimed run replaces it (Python gives it a fresh one). Code runs are
-  the script on jarvis's interpreter (`JARVIS_KERNEL_PYTHON`, else the
+  the script on jarvis's interpreter (`JARVIS_PYTHON`, else the
   checkout's `.venv`) with output streamed by line, 60 s then killed, a stop
   terminating it; webhook runs are one request, 30 s, no redirects.
 - **Board tasks** (`board.rs`) port `board_task_job_handler` and
@@ -370,7 +370,7 @@ Every chat turn, automation run, board task and workflow run.
   workflow's agent node has no conversation to hang sub-agents on, so its
   `spawn_workers` runs its tasks at once in memory, each on the node's model
   with the sub-agent prompt and tools (no roles here either), a
-  history and a kernel of its own. It answers unknown tools, bad arguments
+  history of its own and the node's workspace. It answers unknown tools, bad arguments
   (`tools::Args`) and gates itself; its model and tool calls count against
   the workflow's budget; a batch's calls run in order (Python ran them at
   once).
@@ -384,7 +384,7 @@ Every chat turn, automation run, board task and workflow run.
   gate, a board task's question, a paused workflow node, or a deferred
   action. A request no live run is waiting on is closed `expired` with
   Python's "no longer waiting". `requestToolApproval` is the SDK's request
-  from a kernel, on the same terms.
+  from a `run` command, on the same terms.
 - **Questions** (`ask_user`, bound only in a web chat — the bots can't show
   one): the agent's question and 2–6 options become an `approvals` row
   (`source = 'ask'`, `kind = 'input'`, the options in `args_json`), shown in
@@ -414,7 +414,8 @@ Every chat turn, automation run, board task and workflow run.
   (minijinja, printing values as Python's `str()` does, with Python's
   `tojson`/`fromjson`), Python's regex renderer when Jinja refuses. An agent
   node is the main agent (`agent.rs`): its prompt, retrieval, tools and
-  policy, on a history and a kernel of its own, its text streamed as
+  policy, on a history of its own and its conversation's workspace (a
+  scratch one without), its text streamed as
   `node_token`, its calls counted against the workflow's budget. An approval
   or input node files its `approvals` row (under the run, so the inbox shows
   it) and polls it; `resumeWorkflowRun`, `resolveWorkflowApproval` and
@@ -537,7 +538,7 @@ their raw flags and skip it.
   custom-model helpers; `model sync` through `discovery.rs`, every listing and
   probe gathered before anything prints. `run` is the chat agent in
   memory (`agent::workflow::run_once`, the workflow agent node's loop, last
-  reply returned): no conversation, its own kernel, shut down after; the
+  reply returned): no conversation, a scratch workspace, removed after; the
   prompt is read from `JARVIS_APP_DIR`.
 - **Failures say why** where Python would have answered something: a
   `models.custom` row that won't load; `run` on a model it can't call fails the call. Every command first
@@ -565,7 +566,7 @@ their raw flags and skip it.
   artifact backfill, the FTS5 mirrors — a port of `db/engine.py:_migrate`)
   and the one-time LangGraph store import. A schema change goes in
   `schema.sql` and `migrate`; `tests/test_edge_schema.py` checks a migrated
-  database has the fresh shape. The kernels' SDK reads the same file
+  database has the fresh shape. The SDK in the agent's commands reads the same file
   (read-only, plain `sqlite3`). The file is opened with Python's pragmas,
   plus `foreign_keys = OFF`, which sqlx would otherwise turn on.
 - **The SDK catalogue** the `tools` query lists (`src/gql/sdk_tools.json`) is
@@ -581,7 +582,7 @@ their raw flags and skip it.
   `tests/test_edge_rest.py`.
 - **`/ws/browser`** (`src/browser/` — ports of `routes_browser.py`,
   `core/browser_stream.py` and `tools/browser.py`'s `ensure_running`; change
-  both). The server finds the browser (or launches one, as the kernel would),
+  both). The server finds the browser (or launches one, as a script would),
   attaches its own CDP client to the tab Playwright calls `pages[0]` (the
   first page `Target.setAutoAttach` reports), and fans the screencast out —
   one cast while anyone watches, newest frame only, the last frame for a late
@@ -601,20 +602,17 @@ every table and artifact file after a mutation, a run's events, rows and
 model requests. A deliberate change to an answer is a change to the
 recording, made by hand and said in the commit. Some still diff against
 Python code that remains — the LLM request shaping (`test_edge_llm.py`), the
-kernels (`test_edge_kernels.py`), the CLI (`test_edge_cli.py`), the cron
+CLI (`test_edge_cli.py`), the cron
 engine (`test_edge_schedule.py`), the schema (`test_edge_schema.py`) — and
 `cargo test` runs the unit tests.
 
 Test hooks keep raw flags and skip the CLI: `--print-schema`,
 `--cron-next`, `--guess-type`, `--llm-shape`, `--llm-call`,
 `--maintenance-due`, `--maintenance-run`, `--init-db`, `--startup-sweep`,
-`--kernel-cells`, `--replay-events`.
+`--replay-events`.
 
 ## What stays in Python
 
-The agent's notebook kernels, and what they import: the `jarvis` SDK
-(`tools/sdk.py`), `tools/research.py` and `tools/browser.py`, and the parts of
-`core/` and `db/` those reach. Python's agent runtime — `core/agents.py`, the
-loop, the workflow engine, the Python CLI — no longer serves anything; it
-stays only while tests diff against it, and goes with the decision on what
-the kernel keeps (`ROADMAP.md`).
+What the agent's `run` commands import: the `jarvis` SDK (`tools/sdk.py`,
+`import jarvis`), `tools/research.py` and `tools/browser.py`. The kernels
+are gone; the SDK, web and browser move to Rust next (`PYTHON_EXIT.md`).

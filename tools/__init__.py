@@ -1,6 +1,8 @@
-"""What the agent's notebook kernels preload. Import the module you need —
-this package imports nothing, because every kernel imports from it at boot.
+"""What the agent's Python imports in its `run` commands. Import the module you
+need — this package imports nothing, because every script imports from it.
 
+* `jarvis.py` — `import jarvis` (the SDK under that name; `tools/` is on the
+  commands' `PYTHONPATH` for it).
 * `sdk.py` — the `jarvis` SDK (with `text_dedupe.py`).
 * `research.py` — the **web**: `search()` for leads, `read()` for a page's
   text. Owns the fetch-and-extract ladder (httpx → headless Chromium →

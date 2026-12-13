@@ -1,6 +1,6 @@
 # jarvis — whole-app container.
 #
-# The agent executes arbitrary Python (run_cell), so the container is the
+# The agent executes arbitrary shell commands (`run`), so the container is the
 # security boundary. The web/GraphQL surface has NO authentication, so the port
 # is published to 127.0.0.1 ONLY. Do not change it to 0.0.0.0 / a public bind
 # without putting auth (or a trusted authenticating proxy) in front. See

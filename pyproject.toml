@@ -1,13 +1,12 @@
 [project]
 name = "jarvis"
 version = "0.1.0"
-description = "The agent's notebook kernels for jarvis: the jarvis SDK, web and browser tools"
+description = "What the jarvis agent's Python imports: the jarvis SDK, web and browser tools"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "ddgs~=9.14",
     "httpx~=0.28",
-    "ipykernel>=7.3.0",
     "numpy>=2.3",
     "pandas>=3.0",
     "playwright~=1.58",

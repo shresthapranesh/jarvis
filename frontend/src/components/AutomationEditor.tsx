@@ -41,7 +41,7 @@ type FieldKey = 'name' | 'prompt' | 'code' | 'url';
 const TYPES: {id: AutomationInputType; label: string; blurb: string}[] = [
   {id: 'prompt', label: 'Prompt', blurb: 'The agent works a task'},
   {id: 'monitor', label: 'Monitor', blurb: 'Tells you what changed'},
-  {id: 'code', label: 'Code', blurb: 'Runs a Python cell'},
+  {id: 'code', label: 'Code', blurb: 'Runs a Python script'},
   {id: 'webhook', label: 'Webhook', blurb: 'Calls a URL'},
 ];
 
@@ -344,8 +344,8 @@ export function AutomationEditor({editing, onSave, onClose}: Props) {
                     spellCheck={false}
                   />
                   <span {...stylex.props(field.hint)}>
-                    Runs in a notebook kernel with the jarvis SDK loaded. What it prints is the
-                    run's output.
+                    Runs as a Python script on jarvis's interpreter. What it prints is the run's
+                    output.
                   </span>
                 </div>
               )}

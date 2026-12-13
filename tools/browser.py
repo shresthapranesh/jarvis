@@ -10,13 +10,13 @@ person starts one: headed, with a profile that keeps its cookies between runs,
 which answers both cases at once. Dropping it also means Playwright needs no
 downloaded browsers at all: `connect_over_cdp` speaks to one you already have.
 
-**The browser is owned by neither process.** `read()` runs in a kernel
-(`edge/src/kernels/`), while the approval gate and the event stream live in the
-server; kernels are per-conversation, capped, and reaped after 30 minutes idle.
-A browser owned by either side would be wrong — one Chrome per conversation, or
-a new transport so the other side can reach it. Attaching over CDP sidesteps
-the split entirely: the browser is a third process both sides can dial, its
-profile outlives every kernel, and a login done once is still there next week.
+**The browser is owned by neither process.** `read()` runs in the agent's
+script (a `run` command, `edge/src/shell/`), while the approval gate and the
+event stream live in the server; scripts are short-lived, one per call. A
+browser owned by either side would be wrong — one Chrome per script, or a new
+transport so the other side can reach it. Attaching over CDP sidesteps the
+split entirely: the browser is a third process both sides can dial, its
+profile outlives every script, and a login done once is still there next week.
 
 **Any Chromium, not just Chrome.** Attaching is browser-agnostic by
 construction — CDP is a protocol, and `connect_over_cdp` cannot tell what is
@@ -35,7 +35,6 @@ living, and it should reach only the sites someone deliberately signed into in
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -44,9 +43,8 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Iterator
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -108,7 +106,7 @@ class BrowserUnavailable(RuntimeError):
 def _setting(key: str) -> str:
     """One `config_settings` value, over the same read-only path the SDK uses.
 
-    This runs in the kernel process, which has no ORM session and must never
+    This runs in the agent's script, which has no ORM session and must never
     take a write lock against the server. Missing table, missing row and
     missing database all mean the same thing here: fall back to the default.
     """
@@ -236,7 +234,7 @@ def launch() -> bool:
     """Start a headed browser on the configured port. True if it came up.
 
     Detached (`start_new_session`) on purpose: the browser must outlive the
-    kernel that happened to want it first, so the next conversation attaches to
+    script that happened to want it first, so the next conversation attaches to
     a warm profile instead of paying the cold start and the logins again.
     """
     url = cdp_url()
@@ -307,44 +305,17 @@ def ensure_running() -> str:
     raise BrowserUnavailable(f"could not reach or start a browser at {url}")
 
 
-def _loop_running() -> bool:
-    """Whether this thread already has a running event loop.
-
-    Decides which Playwright API is legal here, and there is no third answer:
-    the sync API raises inside a loop, and the async one needs one.
-    """
-    try:
-        asyncio.get_running_loop()
-        return True
-    except RuntimeError:
-        return False
-
-
 @contextmanager
-def page() -> Iterator[Any]:
-    """A Playwright page on the persistent browser, for **sync** callers.
+def _tab() -> Iterator[Any]:
+    """A Playwright page on the persistent browser (sync API), unannounced.
 
     The tab is deliberately not closed on exit — it *is* the session, and
     reusing it keeps one window rather than accumulating one per read. Only the
     local Playwright connection is torn down; the browser was started outside
     this process and outlives it.
-
-    Refuses to run inside an event loop rather than letting Playwright raise.
-    The run_cell kernel has one, which made this the wrong entry point in the
-    one place it was most advertised — and Playwright's own message names the
-    asyncio loop without naming the fix.
     """
     from playwright.sync_api import sync_playwright
 
-    if _loop_running():
-        raise RuntimeError(
-            "page() is the sync Playwright API and cannot run inside an event "
-            "loop — the run_cell kernel has one. Use the async form instead:\n"
-            "    from tools.browser import apage\n"
-            "    async with apage() as tab:\n"
-            "        await tab.goto(url)\n"
-            "        await tab.click(sel)"
-        )
     endpoint = ensure_running()
     with sync_playwright() as p:
         browser = p.chromium.connect_over_cdp(endpoint)
@@ -353,35 +324,32 @@ def page() -> Iterator[Any]:
         yield tab
 
 
-@asynccontextmanager
-async def apage() -> AsyncIterator[Any]:
-    """The same tab, for callers that already have an event loop.
+@contextmanager
+def page() -> Iterator[Any]:
+    """The persistent browser's tab, for the agent's scripts: Playwright's sync API.
 
-    This is the one the agent uses: run_cell executes inside the kernel's loop
-    (IPython autoawait makes `async with` work at cell top level), so the sync
-    form above is unusable there.
+        from tools.browser import page
+        with page() as tab:
+            tab.goto(url)
+            tab.click(sel)
+
+    The tab outlives the script — open `page()` again in the next one and it is
+    where you left it, logged in.
 
     Announces the browse on the way in and out, so driving the browser directly
     lights the same live-view chip a `read(url, browser=True)` does. Without
     that, the only instrumented path was `fetch()`, and an agent doing anything
     interactive was invisible to the UI.
     """
-    from playwright.async_api import async_playwright
-
-    # ensure_running() probes over blocking httpx and may launch a browser.
-    endpoint = await asyncio.to_thread(ensure_running)
-    async with async_playwright() as p:
-        browser = await p.chromium.connect_over_cdp(endpoint)
-        ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
-        tab = ctx.pages[0] if ctx.pages else await ctx.new_page()
-        await asyncio.to_thread(_announce, tab.url or "", "start")
+    with _tab() as tab:
+        _announce(tab.url or "", "start")
         try:
             yield tab
         except BaseException:
-            await asyncio.to_thread(_announce, tab.url or "", "error")
+            _announce(tab.url or "", "error")
             raise
         else:
-            await asyncio.to_thread(_announce, tab.url or "", "done")
+            _announce(tab.url or "", "done")
 
 
 # ── Challenge handoff ────────────────────────────────────────────────────────
@@ -410,9 +378,9 @@ def _ask_human(url: str, marker: str) -> bool:
 
     Reuses the SDK's gate helpers rather than inventing a second mechanism:
     same durable `Approval` row, same inbox, same chat prompt, and
-    the server's kernels (`edge/src/kernels/mod.rs:hold`) suspend the cell timeout
-    while one is open — so this can wait the full gate timeout without the cell
-    being killed out from under it.
+    the server (`edge/src/shell/mod.rs:hold`) suspends the `run` command's
+    timeout while one is open — so this can wait the full gate timeout without
+    the command being killed out from under it.
 
     Returns False when there is nobody to ask (CLI, a bot surface, tests), so
     the caller reports what it saw instead of blocking on an answer that will
@@ -473,24 +441,10 @@ def fetch(url: str, *, settle_ms: int = _SETTLE_MS, allow_handoff: bool = True) 
     On a challenge interstitial, asks a human to clear it and re-reads the page
     once they have. Raises BrowserUnavailable if this rung isn't usable here.
     """
-    if _loop_running():
-        # `read()` is a plain sync function the agent calls from a cell, and the
-        # kernel's thread has a loop — so the sync Playwright API is illegal
-        # here. Run it on a worker thread, which has none. Only a `str` crosses
-        # back, so nothing thread-bound escapes.
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(
-                _fetch_inner, url, settle_ms=settle_ms, allow_handoff=allow_handoff
-            ).result()
-    return _fetch_inner(url, settle_ms=settle_ms, allow_handoff=allow_handoff)
-
-
-def _fetch_inner(url: str, *, settle_ms: int, allow_handoff: bool) -> str:
-    """Sync body of `fetch`. Must run on a thread with no event loop."""
     # Announced from *inside*, once the browser is actually in hand. Announcing
     # before the attempt lit the "browsing" chip for reads that never reached a
     # browser at all — which is how this looked fixed while being broken.
-    with page() as tab:
+    with _tab() as tab:
         _announce(url, "start")
         try:
             html = _fetch_page(tab, url, settle_ms=settle_ms, allow_handoff=allow_handoff)

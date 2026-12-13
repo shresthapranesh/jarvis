@@ -2,8 +2,8 @@
 //! (`attachmentUploads`) and the turn that sends it takes it.
 //!
 //! Every attachment is moved into its conversation's directory under
-//! `config::uploads_dir()` and handed to the agent as a path, so `run_cell`
-//! can open it whatever the model. An image small enough for every provider
+//! `config::uploads_dir()` and handed to the agent as a path, so a `run`
+//! command can open it whatever the model. An image small enough for every provider
 //! also goes to the model as an image part, its bytes a `transcript_blobs`
 //! row as the transcript keeps all media (`edge/transcript_format.md`). The
 //! directory goes with the conversation (`gql::conversation::Teardown`).
@@ -289,7 +289,7 @@ pub async fn prompt(
         false => None,
     };
     let ends = crate::llm::Endpoints::from_env();
-    let mut note = String::from("[Attached — saved in the workspace; open them with run_cell:");
+    let mut note = String::from("[Attached — saved on disk; open them with run:");
     let mut transcripts = String::new();
     for a in attachments {
         let extra = match &transcriber {
@@ -319,8 +319,8 @@ pub async fn prompt(
     for a in attachments.iter().filter(|a| a.seen()) {
         let bytes = match tokio::fs::read(&a.path).await {
             Ok(bytes) => bytes,
-            // Gone since it was sent: the note still names it, and run_cell
-            // will say it's missing.
+            // Gone since it was sent: the note still names it, and a `run`
+            // command will say it's missing.
             Err(e) => {
                 tracing::warn!("attachment {} unreadable: {e}", a.path);
                 continue;

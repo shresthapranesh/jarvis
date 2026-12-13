@@ -313,7 +313,7 @@ impl ApprovalMutation {
         Err("the run this approval belongs to is no longer waiting".into())
     }
 
-    // The agent's side of a gate: the `jarvis` SDK, in a kernel, records the
+    // The agent's side of a gate: the `jarvis` SDK, in a `run` command, records the
     // request here and then polls the row. A human's click is an approval,
     // not a request for one.
     async fn request_tool_approval(

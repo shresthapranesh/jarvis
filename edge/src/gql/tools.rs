@@ -21,7 +21,7 @@ const CONFIG_KEY: &str = "tools.policy";
 
 /// `_BOUND_TOOLS`, in order.
 const BOUND: &[(&str, &str)] = &[
-    ("run_cell", "Run Python in the conversation's stateful kernel — the door to the jarvis SDK."),
+    ("run", "Run a shell command in the conversation's workspace — the door to Python and the jarvis SDK."),
     ("write_artifact", "Save a versioned deliverable (markdown or an on-disk file) to the side panel."),
     ("write_todos", "Replace the run's task list (a graph state delta)."),
     ("set_todo_status", "Advance one todo item (a graph state delta)."),
@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn keys_and_entries_read_as_python_reads_them() {
-        assert!(known_key("bound:run_cell") && known_key("mcp:gh/x") && known_key("sdk:a:b"));
+        assert!(known_key("bound:run") && known_key("mcp:gh/x") && known_key("sdk:a:b"));
         assert!(!known_key("bound:") && !known_key("tool:x") && !known_key("run_cell"));
         assert_eq!(coerce(Some(&json!({"enabled": 0, "approval": "yes"}))), (false, true));
         assert_eq!(coerce(Some(&json!("junk"))), (true, false));

@@ -1,5 +1,5 @@
 //! `run "<query>"` — the chat agent on one query, nothing kept: its own
-//! history and kernel, no conversation, the last reply printed.
+//! history and a scratch workspace, no conversation, the last reply printed.
 
 use std::io::{IsTerminal, Write};
 
@@ -38,13 +38,13 @@ pub async fn run(config: &Config, pool: &SqlitePool, query: String, model: Optio
         full_query.push_str(" Do not save the report to disk.");
     }
 
-    let kernels = crate::kernels::Kernels::new(
-        crate::kernels::Launch { python: config.kernel_python.clone(), dir: config.app_dir.clone(), env: vec![] },
-        &config.app_dir,
+    let shell = crate::shell::Shell::new(
+        crate::shell::Launch { python: config.python.clone(), app_dir: config.app_dir.clone(), env: config.command_env() },
         pool.clone(),
+        crate::config::workspaces_dir(),
     );
     let mcp = crate::mcp::Mcp::new(pool.clone(), config.app_dir.clone());
-    let agent = Agent::new(pool.clone(), Default::default(), kernels.clone(), mcp, None, config.artifacts_dir.clone());
+    let agent = Agent::new(pool.clone(), Default::default(), shell, mcp, None, config.artifacts_dir.clone());
 
     let spinner = std::io::stderr().is_terminal();
     if spinner {
@@ -55,7 +55,6 @@ pub async fn run(config: &Config, pool: &SqlitePool, query: String, model: Optio
     if spinner {
         eprint!("\r\x1b[K");
     }
-    kernels.shutdown_all().await;
     match reply {
         Ok(reply) => {
             println!("{}", text(&reply.content));

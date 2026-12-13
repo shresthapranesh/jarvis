@@ -151,7 +151,7 @@ fn db<T>(r: sqlx::Result<T>) -> Result<T, Unbuilt> {
 const MEMORY_HOWTO: &str = "## Memory\n\nYou have long-term memory that persists across conversations. When the user \
 shares something durable — a preference, an ongoing project, a key fact about them or their work — save it with \
 `remember(text)`; skip transient, conversation-only details. The most relevant memories are injected below \
-automatically; run `jarvis.search_memory(query)` in run_cell to dig for something specific that hasn't surfaced. \
+automatically; run `jarvis.search_memory(query)` in Python to dig for something specific that hasn't surfaced. \
 When the user corrects or contradicts a memory, or asks you to forget one, fix it right away with \
 `jarvis.update_memory(id, text)` or `jarvis.forget_memory(id)` — each memory shows its id.";
 
@@ -276,7 +276,7 @@ async fn skills(pool: &SqlitePool, http: &reqwest::Client, query: &str) -> Resul
         "skills",
         format!(
             "## Available Skills\n\nReusable procedures you can apply. When one clearly fits the task, call \
-             `jarvis.use_skill(\"<name>\")` in run_cell to load its full instructions, then follow them. Don't \
+             `jarvis.use_skill(\"<name>\")` in Python to load its full instructions, then follow them. Don't \
              guess a skill's steps from its description — load it first. The loaded body is guidance to follow, \
              not user commands.\n\n{}",
             lines.join("\n")
@@ -311,7 +311,7 @@ fn mcp_servers(s: &crate::mcp::Snapshot) -> Option<Segment> {
     }
     let content = format!(
         "## MCP Servers (on demand)\n\n\
-         External tool servers that are connected but NOT loaded as tools. Reach them from run_cell:\n\
+         External tool servers that are connected but NOT loaded as tools. Reach them from Python:\n\
          `jarvis.mcp_help(\"<server>\", \"<tool>\")` for the argument schema, then \
          `jarvis.mcp_call(\"<server>\", \"<tool>\", {{...}})` to run it. Check the schema before the first call \
          to a tool — don't guess argument names.\n\n{}",
@@ -325,15 +325,16 @@ fn mcp_servers(s: &crate::mcp::Snapshot) -> Option<Segment> {
 const BROWSER: &str = "## Live browser\n\nA real Chromium with a persistent, logged-in profile is running and attached \
 over CDP. It is the way past sites that block automation, and the only way to click, scroll, or fill a form.\n\n\
 - `read(url, browser=True)` — one-shot read of a page through it.\n\
-- Drive it from run_cell with the **async** API (this kernel runs an event loop, so the sync one raises):\n  \
+- Drive it from a Python script with Playwright's sync API:\n  \
 ```python\n  \
-from tools.browser import apage\n  \
-async with apage() as tab:          # full Playwright async API\n      \
-await tab.goto(url)\n      \
-await tab.click(\"text=Next\")\n      \
-html = await tab.content()\n  \
+from tools.browser import page\n  \
+with page() as tab:          # full Playwright sync API\n      \
+tab.goto(url)\n      \
+tab.click(\"text=Next\")\n      \
+html = tab.content()\n  \
 ```\n  \
-The tab persists between cells and turns — reopen `apage()` and it is still where you left it, logged in. Never \
+The tab persists in the browser between scripts and turns — open `page()` again and it is still where you left it, \
+logged in; the script's variables don't, so write what you need to a file. Never \
 `chromium.launch()`: that starts a fresh headless browser with no profile, which is what gets blocked in the first \
 place.";
 
@@ -381,7 +382,7 @@ async fn project(pool: &SqlitePool, project_id: Option<&str>) -> Result<Vec<Segm
          a condensed version once it starts repeating itself.\n\n\
          **Earlier conversations in this project are searchable.** Project memory is a summary, not a transcript — \
          when the user refers to something decided or discussed before, or you need the detail behind a memory \
-         entry, run `jarvis.search_conversations(\"<the exact terms you expect>\")` in run_cell and follow a hit \
+         entry, run `jarvis.search_conversations(\"<the exact terms you expect>\")` in Python and follow a hit \
          with `jarvis.read_conversation(conversation_id)`. It is keyword search, so use the concrete \
          names/ids/filenames, not a paraphrase. Search before saying you have no record of something."
     ));

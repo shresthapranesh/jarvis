@@ -35,7 +35,7 @@ use sqlx::SqlitePool;
 use tokio::sync::Semaphore;
 
 use crate::gql::codec::{iso_from_db, now_stored};
-use crate::kernels::Kernels;
+use crate::shell::Shell;
 use crate::runs::{Meta, Registry, Run};
 use queue::Job;
 
@@ -111,7 +111,8 @@ fn fallback_effort(kind: &str) -> Option<&'static str> {
 pub struct Agent {
     pool: SqlitePool,
     runs: Arc<Registry>,
-    kernels: Arc<Kernels>,
+    /// The `run` tool's commands (`shell/`).
+    shell: Arc<Shell>,
     /// The MCP servers whose tools a turn binds.
     mcp: Arc<crate::mcp::Mcp>,
     http: reqwest::Client,
@@ -131,13 +132,13 @@ pub struct Agent {
 /// What a start does before claiming anything: the jobs a previous process
 /// was running are pending again, and what a crash left behind is swept up
 /// (`sweep.rs`) — before the first claim, so a run claimed now is no zombie.
-pub async fn recover(pool: &SqlitePool, kernels: &Kernels, artifacts_dir: &std::path::Path) {
+pub async fn recover(pool: &SqlitePool, artifacts_dir: &std::path::Path) {
     match queue::recover(pool).await {
         Ok(0) => {}
         Ok(n) => tracing::info!("agent: {n} job(s) a previous process was running are pending again"),
         Err(e) => tracing::warn!("agent: recovering jobs: {e}"),
     }
-    sweep::run(pool, kernels, artifacts_dir).await;
+    sweep::run(pool, artifacts_dir).await;
 }
 
 /// A wait on sub-agent turns (`Agent::wait_on`), for as long as it is held.
@@ -178,7 +179,7 @@ impl Agent {
     pub fn new(
         pool: SqlitePool,
         runs: Arc<Registry>,
-        kernels: Arc<Kernels>,
+        shell: Arc<Shell>,
         mcp: Arc<crate::mcp::Mcp>,
         scheduler: Option<Arc<crate::schedule::Scheduler>>,
         artifacts_dir: std::path::PathBuf,
@@ -188,7 +189,7 @@ impl Agent {
             artifacts_dir,
             pool,
             runs,
-            kernels,
+            shell,
             mcp,
             // Model calls stream for as long as the reply takes; no overall timeout.
             http: reqwest::Client::new(),
@@ -203,7 +204,7 @@ impl Agent {
     /// crash left behind (`sweep.rs`), then claim and run jobs until the
     /// process ends.
     pub async fn run(self: Arc<Self>) {
-        recover(&self.pool, &self.kernels, &self.artifacts_dir).await;
+        recover(&self.pool, &self.artifacts_dir).await;
         // `JARVIS_RUN_JOBS=0` queues runs without running them — for tests
         // that look at what a write queued.
         if std::env::var("JARVIS_RUN_JOBS").is_ok_and(|v| v.trim() == "0") {

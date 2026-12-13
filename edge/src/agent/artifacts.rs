@@ -18,8 +18,8 @@ const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 pub struct Scope<'a> {
     pub pool: &'a SqlitePool,
     pub dir: &'a Path,
-    /// Relative `file_path`s resolve here — the Python server's working
-    /// directory, and the kernel's.
+    /// Relative `file_path`s resolve here — the run's workspace, where its
+    /// `run` commands work.
     pub cwd: &'a Path,
     pub conversation_id: Option<&'a str>,
     /// The assistant message the run writes (chat only).

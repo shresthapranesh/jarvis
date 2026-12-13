@@ -236,7 +236,7 @@ pub fn preserves_thinking(model: &str) -> bool {
 }
 
 /// Whether a call to `model` can be sent images inside a tool result — so
-/// `run_cell` hands it the images a cell shows. Claude (Anthropic's API, and
+/// `run` hands it the images a command writes. Claude (Anthropic's API, and
 /// Bedrock's Converse), Gemini (inline beside the function response), and an
 /// Ollama model that lists `vision`. Chat Completions has no image in a tool
 /// message, Gemma and Meta's Responses are unverified, and Bedrock's other

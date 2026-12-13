@@ -1,8 +1,8 @@
 //! The agent's browser, as far as the edge reaches it: where it is, launching
 //! one when nothing listens there (`tools/browser.py`'s "Reaching the
-//! browser", which the kernel runs — change both), and the live view of it (`screencast.rs`, `ws.rs`).
+//! browser", which the agent's scripts run — change both), and the live view of it (`screencast.rs`, `ws.rs`).
 //!
-//! The browser is its own process. The kernel drives it through Playwright;
+//! The browser is its own process. The agent's scripts drive it through Playwright;
 //! the edge only finds it, starts it, and watches it.
 
 pub mod cdp;

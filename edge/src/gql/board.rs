@@ -578,7 +578,7 @@ impl BoardTaskMutation {
         sqlx::query("DELETE FROM board_tasks WHERE id = ?").bind(&raw).execute(&mut *tx).await?;
         tx.commit().await?;
         if let Some(t) = teardown {
-            t.finish(&data.kernels).await;
+            t.finish().await;
         }
         Ok(true)
     }
