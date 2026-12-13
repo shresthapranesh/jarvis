@@ -49,36 +49,40 @@ fn todos() -> Reply {
     Reply::call("write_todos", json!({"todos": ["Do the thing"]}))
 }
 
-fn cell() -> Reply {
-    Reply::call("run_cell", json!({"code": "1 + 1"}))
+fn command() -> Reply {
+    Reply::call("run", json!({"command": "echo 2"}))
+}
+
+/// No workspace can be made: a file where the workspaces would be.
+fn no_workspaces(edge: &Edge) {
+    std::fs::write(edge.work_dir().join("workspaces"), "not a directory").unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_that_fails_on_the_server_is_the_model_s_to_read() {
-    let fake = FakeModel::start(vec![cell(), Reply::text("The kernel is down; here is what I know.")]).await;
+    let fake = FakeModel::start(vec![command(), Reply::text("The workspace is broken; here is what I know.")]).await;
     let mut edge = edge().await;
-    // No kernel can start.
-    edge.env("JARVIS_KERNEL_PYTHON", "/nonexistent/python");
+    no_workspaces(&edge);
     edge.start(&fake).await;
 
     let reply = turn(&edge).await;
-    assert_eq!(reply, json!({"content": "The kernel is down; here is what I know.", "status": "done"}));
+    assert_eq!(reply, json!({"content": "The workspace is broken; here is what I know.", "status": "done"}));
     let results = said(&fake.requests()[1], "tool");
     assert_eq!(results.len(), 1);
-    assert!(results[0].starts_with("Error: run_cell failed: "), "{results:?}");
+    assert!(results[0].starts_with("Error: run failed: making the workspace "), "{results:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tools_that_keep_failing_fail_the_run() {
-    let fake = FakeModel::start(vec![cell(), cell(), cell(), Reply::text("never asked for")]).await;
+    let fake = FakeModel::start(vec![command(), command(), command(), Reply::text("never asked for")]).await;
     let mut edge = edge().await;
-    edge.env("JARVIS_KERNEL_PYTHON", "/nonexistent/python");
+    no_workspaces(&edge);
     edge.start(&fake).await;
 
     let reply = turn(&edge).await;
     assert_eq!(reply["status"], "error");
     let content = reply["content"].as_str().unwrap();
-    assert!(content.contains("run_cell failed, the last of 3 tool failures in a row"), "{content}");
+    assert!(content.contains("run failed, the last of 3 tool failures in a row"), "{content}");
     assert_eq!(fake.requests().len(), 3);
 }
 

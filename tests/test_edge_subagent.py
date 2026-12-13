@@ -23,7 +23,7 @@ from seed import execute, insert, row
 from test_edge_agent import REPO, START, _finished
 from test_edge_loop import MODEL, ROLE_PROMPTS, ByRole, FakeOllama, Reply, fake  # noqa: F401 — fake is a fixture
 
-SUBAGENT_TOOLS = ["run_cell", "read_file", "write_file", "list_files", "write_artifact", "read_artifact",
+SUBAGENT_TOOLS = ["run", "read_file", "write_file", "list_files", "write_artifact", "read_artifact",
                   "list_artifacts"]
 
 
@@ -243,14 +243,14 @@ async def test_a_sub_agent_asks_in_its_parents_chat_before_a_gated_tool(database
     """While its parent waits for it, that chat is the one someone is
     watching: the request names the parent's run and conversation."""
     insert(database, "config_settings", key="tools.policy",
-           value=json.dumps({"bound:run_cell": {"enabled": True, "approval": True}}))
+           value=json.dumps({"bound:run": {"enabled": True, "approval": True}}))
     fake.reset(ByRole([_run_agents({"task": "Compute it"}), Reply("Done.")],
-                      subagent=[Reply("", [("run_cell", {"code": "6 * 7"})]), Reply("It is 42.")]))
+                      subagent=[Reply("", [("run", {"command": "echo $((6 * 7))"})]), Reply("It is 42.")]))
     async with _run_edge(edge_binary, work_dir, work_dir / "database.db", _env(work_dir, fake)) as client:
         task, conversation = await _chat(client, database, "compute")
         [asked] = await _until(lambda: _rows(database, "SELECT id, task_id, parent_id, tool FROM approvals "
                                                        "WHERE status = 'pending'"))
-        assert (asked["task_id"], asked["parent_id"], asked["tool"]) == (task, conversation, "run_cell")
+        assert (asked["task_id"], asked["parent_id"], asked["tool"]) == (task, conversation, "run")
         resp = await client.post("/graphql", json={"query": RESOLVE, "variables": {"id": asked["id"], "a": "Approve"}})
         assert "errors" not in resp.json(), resp.json()
         assert (await _finished(database, task, timeout=60))["status"] == "done"
@@ -281,7 +281,7 @@ async def test_a_sub_agents_file_tools(database, work_dir: Path, edge_binary: Pa
     listed, read, bad, unbound, artifacts = _tool_results(general[2])[-5:]
     assert "a.txt" in listed and read == "line one\nline two"
     assert bad.startswith("Error invoking tool 'read_file' with kwargs {'filepath': 5}")
-    assert unbound.startswith("Error: run_workflow is not a valid tool, try one of [run_cell, read_file,")
+    assert unbound.startswith("Error: run_workflow is not a valid tool, try one of [run, read_file,")
     assert isinstance(artifacts, str)
     assert _tool_results(_main(fake.requests)[1])[-1].endswith("— done: Take notes\nDone with the files.")
 

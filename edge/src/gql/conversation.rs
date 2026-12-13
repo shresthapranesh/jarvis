@@ -435,7 +435,7 @@ impl ConversationMutation {
         let teardown = delete_conversation(&mut tx, &raw, &data.artifacts_dir).await?;
         tx.commit().await?;
         if let Some(t) = teardown {
-            t.finish(&data.kernels).await;
+            t.finish().await;
         }
         Ok(true)
     }
@@ -453,7 +453,7 @@ impl ConversationMutation {
         let teardown = delete_conversation(&mut tx, &raw, &data.artifacts_dir).await?;
         tx.commit().await?;
         if let Some(t) = teardown {
-            t.finish(&data.kernels).await;
+            t.finish().await;
         }
         Ok(true)
     }
@@ -465,7 +465,7 @@ pub fn unknown_model(model: &str) -> String {
 }
 
 /// What's left of a deleted conversation once its rows are committed: its
-/// files and its notebook.
+/// files and its workspace.
 pub struct Teardown {
     /// Its sub-agents' conversations, deleted with it.
     subagents: Vec<Teardown>,
@@ -478,14 +478,14 @@ pub struct Teardown {
 }
 
 impl Teardown {
-    pub async fn finish(self, kernels: &crate::kernels::Kernels) {
+    pub async fn finish(self) {
         for subagent in &self.subagents {
-            subagent.finish_one(kernels).await;
+            subagent.finish_one();
         }
-        self.finish_one(kernels).await;
+        self.finish_one();
     }
 
-    async fn finish_one(&self, kernels: &crate::kernels::Kernels) {
+    fn finish_one(&self) {
         for path in &self.files {
             if let Err(e) = std::fs::remove_file(path) {
                 if e.kind() != std::io::ErrorKind::NotFound {
@@ -511,7 +511,9 @@ impl Teardown {
                 tracing::warn!("failed to remove {}: {e}", uploads.display());
             }
         }
-        kernels.shutdown(&self.conversation_id).await;
+        // Its workspace (`shell/workspace.rs`) — a sub-agent has none of
+        // its own: it works in its top-level conversation's.
+        crate::shell::workspace::remove(&crate::config::workspaces_dir(), &self.conversation_id);
     }
 }
 

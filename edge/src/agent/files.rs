@@ -2,9 +2,10 @@
 //! for the workers that are bound to them; a change to either is made in
 //! both.
 //!
-//! A relative path is the Python server's: resolved against the app
-//! directory, and echoed as `str(pathlib.Path(path))` spells it. A worker
-//! runs without a memory store, so a `memory/` path only says so.
+//! A relative path is resolved against the caller's workspace (`shell/`),
+//! where its `run` commands work, and echoed as `str(pathlib.Path(path))`
+//! spells it. A worker runs without a memory store, so a `memory/` path
+//! only says so.
 
 use std::io;
 use std::path::{Path, PathBuf};

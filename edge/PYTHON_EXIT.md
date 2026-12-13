@@ -49,73 +49,82 @@ The SDK, web and browser stay Python for now, imported by scripts the agent
 runs. Nothing is held between calls.
 
 **The tool**
-- [ ] `run(command, timeout?)` in `tools.json`, replacing `run_cell`. `sh -c`
+- [x] `run(command, timeout?)` in `tools.json`, replacing `run_cell`. `sh -c`
   in its own process group; timeout default 60 s, 1–600 (`Args::cell_timeout`
-  renamed); a stop kills the group. Output stdout+stderr interleaved, capped
+  renamed `run_timeout`); a stop kills the group. Output stdout+stderr interleaved, capped
   with head and tail as now (`MAX_OUTPUT_CHARS`), plus the exit code.
-- [ ] Workspace: `$WORK_DIR/workspaces/<conversation id>/`, the command's
+- [x] Workspace: `$WORK_DIR/workspaces/<conversation id>/`, the command's
   cwd. Deleted with its conversation (`gql/conversation.rs:finish`), the
-  incognito and orphan sweeps (`agent/sweep.rs`). Decision: does a
-  sub-agent share its parent's workspace (hand-off by file) or get its own?
-- [ ] Environment per call: `JARVIS_CONVERSATION_ID`, `JARVIS_PROJECT_ID`,
+  incognito and orphan sweeps (`agent/sweep.rs`), and at start when nothing
+  owns it. Decided: a sub-agent shares its top-level conversation's (hand-off
+  by file); a run with no conversation gets a `tmp-` one, removed after.
+- [x] Environment per call: `JARVIS_CONVERSATION_ID`, `JARVIS_PROJECT_ID`,
   `JARVIS_API_URL`, `PYTHONPATH=<app dir>`, `JARVIS_OUT=<workspace>/out`.
   The SDK reads its scope from these instead of `set_conversation` /
   `set_project`; `import jarvis` works through a one-line shim
-  (`tools/jarvis.py` → `from tools.sdk import *`).
-- [ ] Images: PNG/JPEG files created or changed under `$JARVIS_OUT` during the
+  (`tools/jarvis.py` → `from tools.sdk import *`). As built: `tools/` is on
+  `PYTHONPATH` too (for the shim, which makes `jarvis` *be* `tools.sdk`), and
+  `WORK_DIR`/`DATABASE_URL`/`ARTIFACTS_DIR` are passed absolute.
+- [x] Images: PNG/JPEG files created or changed under `$JARVIS_OUT` during the
   call go to the model as the cell's images did (`Output`, `Picture`,
   `Room`, `image_room` — reused, not rewritten). Moved out of `kernels/` into
   the new module.
-- [ ] The approval hold: a call's timeout stops counting while an approval
+- [x] The approval hold: a call's timeout stops counting while an approval
   for its conversation is open (today's `HOLD_POLL` / `MAX_HOLD`), since an
   SDK call blocks on one.
-- [ ] Callers: `agent/turn.rs` (`run_cell`), `agent/workers.rs`,
-  `agent/workflow/agent.rs`, `cli/run.rs`, `main.rs` (`--kernel-cells` →
-  `--run-commands` for tests), `uploads.rs` (the attachment note),
+- [x] Callers: `agent/turn.rs` (`run_cell`), `agent/workers.rs`,
+  `agent/workflow/agent.rs`, `cli/run.rs`, `main.rs` (`--kernel-cells`
+  dropped, no hook needed: `edge/tests/run.rs` drives `run` through the
+  fake model), `uploads.rs` (the attachment note),
   `approvals.rs` (its example), `gql/tools.rs` (tool policy names).
 
 **History**
-- [ ] Old threads hold `run_cell` calls and an append-only history can't
+- [x] Old threads hold `run_cell` calls and an append-only history can't
   rewrite them (`llm::preserves_thinking`). Check each client sends a thread
   whose earlier calls name a tool no longer bound — Bedrock requires a
   `toolConfig` when history has tool blocks but not the tool itself;
   Anthropic and Gemini to confirm. If any refuses, keep `run_cell` declared
-  as a stub that tells the model to use `run`.
-- [ ] Compaction stubs and summaries just name tools; nothing to change
+  as a stub that tells the model to use `run`. Checked: no client filters
+  calls by the bound tools; Gemini answers live with an unbound
+  `run_cell` call in history (an earlier turn's and the current one's);
+  Anthropic and Bedrock want `tools`/`toolConfig` declared, not the called
+  tool, and a chat turn always binds `run`. No stub.
+- [x] Compaction stubs and summaries just name tools; nothing to change
   beyond tests.
 
 **Prompt** (`system_prompt.md`, `agent/prompt.rs`, `workers::SUBAGENT_PROMPT`)
-- [ ] Rewrite "Working in run_cell()" for a stateless tool: work in the
+- [x] Rewrite "Working in run_cell()" for a stateless tool: work in the
   workspace, keep what you'll reuse in files (`data.json`, `notes.md`), write
   a script file and run it rather than long `python -c`. Keep the
   code-first stance.
-- [ ] Preload lines become: `python` with `import jarvis`, `from tools.research
+- [x] Preload lines become: `python` with `import jarvis`, `from tools.research
   import search, read, read_many`; `jarvis.start_job` stays for long work.
-- [ ] Browser segment: plain sync Playwright via `tools.browser.page()`;
+- [x] Browser segment: plain sync Playwright via `tools.browser.page()`;
   delete `apage()`, `_loop_running` and the event-loop guard.
 
 **Web**
-- [ ] `read()`'s per-kernel cache (`_cache`) moves to disk
-  (`$WORK_DIR/cache/read/`, same TTL and caps) or is dropped — decide with a
-  look at how often a turn re-reads a URL.
+- [x] `read()`'s per-kernel cache (`_cache`) moves to disk
+  (`$WORK_DIR/cache/read/`, same TTL and caps) or is dropped — decided: disk,
+  a file per URL written by rename, so the next script's window is free.
 
 **Delete**
-- [ ] `edge/src/kernels/` (`kernel.rs`, `wire.rs`, the manager),
+- [x] `edge/src/kernels/` (`kernel.rs`, `wire.rs`, the manager),
   the `zeromq` crate, `ipykernel` from `pyproject.toml`, `tools/preload.py`'s
   `%reset` story, `JARVIS_MAX_KERNELS` / `JARVIS_KERNEL_IDLE_TIMEOUT` /
   `JARVIS_SUBAGENT_KERNEL_IDLE_TIMEOUT`.
-- [ ] Tests: `edge/tests/cells.rs` and `images.rs` rewritten for `run`;
-  `edge/tests/limits.rs` checked. `tests/test_edge_kernels.py` compares
-  against Python's kernel recording — it goes with the kernel (ask before
-  deleting it).
+- [x] Tests: `edge/tests/cells.rs` and `images.rs` rewritten for `run`
+  (`run.rs`); `edge/tests/limits.rs` checked. `tests/test_edge_kernels.py`
+  compares against Python's kernel recording — deleted with the kernel.
 
 **Frontend**
-- [ ] `lib/steps.ts` labels a `run` step by its command's first line (keep
+- [x] `lib/steps.ts` labels a `run` step by its command's first line (keep
   the `run_cell` label for old threads); `WorkerPanel.tsx` likewise.
 
 **Done when** a real research chat, a board task with sub-agents and a
 workflow agent node all run with no `ipykernel` process, and idle RSS after a
-turn is the server's alone. Check behaviour on a few real research queries
+turn is the server's alone. (Not yet: only a CLI `run` and a web chat on
+Gemini were tried; the board task, the workflow node and the before/after
+research comparison are still to do.) Check behaviour on a few real research queries
 before and after: the risk is an agent that re-fetches what it used to keep
 in variables.
 
@@ -190,8 +199,8 @@ in variables.
 
 ## Open decisions
 
-1. Sub-agents: shared workspace with the parent, or their own.
-2. The `read()` cache: disk or none.
+1. ~~Sub-agents: shared workspace with the parent, or their own.~~ Shared.
+2. ~~The `read()` cache: disk or none.~~ Disk.
 3. After phase 2: keep a thin Python `jarvis` wrapper or not.
 4. The `ddgs` fallback: port a scraper or require a search key.
 5. Browser control: CLI or a bound tool.

@@ -1,4 +1,4 @@
-"""Kernel-side SDK — preloaded into every run_cell kernel as `jarvis`.
+"""The `jarvis` SDK — `import jarvis` in the agent's Python (`tools/jarvis.py`).
 
 These are plain sync functions the agent calls from Python code, NOT bound
 LLM tools. Keeping them out of the tool schemas is what keeps the per-call
@@ -12,7 +12,7 @@ Two transports, chosen by what the operation needs:
   connection (`mode=ro` — cannot take write locks against the server).
 * **Writes**, and anything that needs the server — embedding a query for
   `search_memory`, a human's approval — go through the server's GraphQL API
-  over HTTP. The kernel is a separate process, so a direct DB write would miss
+  over HTTP. The agent's script is a separate process, so a direct DB write would miss
   the side effects that make a write take effect: the scheduler reloading an
   automation (a missed reload means the cron silently never fires), board
   dispatch. Routing through the mutation runs that in the server, and gets
@@ -23,10 +23,11 @@ complete/block_task (current-run lifecycle), run_agents/check_agents/run_workflo
 (sub-agents and workflows the server runs), write_artifact (its live event belongs to the run),
 and `remember`.
 
-The SDK needs nothing but the standard library, httpx and numpy: it finds the
+The SDK needs nothing but the standard library and httpx: it finds the
 database as the server does (`DATABASE_URL`, else `$WORK_DIR/database.db`),
-and its scope is injected per kernel by the server (`edge/src/kernels/`) via
-`set_conversation()` / `set_project()`.
+and its scope is what the server sets in each `run` command's environment
+(`edge/src/shell/`): `JARVIS_CONVERSATION_ID`, `JARVIS_PROJECT_ID`.
+`set_conversation()` / `set_project()` change it for the rest of a script.
 """
 
 from __future__ import annotations
@@ -44,20 +45,21 @@ from uuid import uuid4
 
 from tools.text_dedupe import dedupe_against
 
-_conversation_id: str | None = None
-_project_id: str | None = None
+# The scope the server gave this process; the agent can't choose a project.
+_conversation_id: str | None = os.environ.get("JARVIS_CONVERSATION_ID") or None
+_project_id: str | None = os.environ.get("JARVIS_PROJECT_ID") or None
 
 DEFAULT_API_URL = "http://127.0.0.1:8000/graphql"
 
 
 def set_conversation(conversation_id: str | None) -> None:
-    """Scope subsequent calls to a conversation. Called by the kernel bootstrap."""
+    """Scope subsequent calls to a conversation (the server sets it from `JARVIS_CONVERSATION_ID`)."""
     global _conversation_id
     _conversation_id = conversation_id
 
 
 def set_project(project_id: str | None) -> None:
-    """Scope project_memory to a project. Called by the kernel bootstrap."""
+    """Scope project_memory to a project (the server sets it from `JARVIS_PROJECT_ID`)."""
     global _project_id
     _project_id = project_id
 
@@ -89,8 +91,8 @@ def _connect() -> Iterator[sqlite3.Connection]:
     `with sqlite3.connect(...)` is a *transaction* context manager — it commits
     or rolls back and leaves the connection open, so the old form relied on GC
     to close. That is fine until a call raises: the traceback pins the frame,
-    and IPython keeps tracebacks in the kernel namespace, so one failed SDK call
-    would hold a connection for the kernel's whole 30-minute idle life.
+    and a script that catches and keeps it (or a REPL) would hold the
+    connection for as long as it lives.
     """
     conn = sqlite3.connect(f"file:{_db_path()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
@@ -1025,18 +1027,18 @@ def mcp_call(server: str, tool: str, args: dict | None = None, **kwargs) -> str:
 
 
 # ── Tool policy ───────────────────────────────────────────────────────────────
-# Every function below is reachable from a `run_cell` kernel, a separate
-# process from the server. The gate here is the other half of the server's
+# Every function below is reachable from a `run` command, a separate process
+# from the server. The gate here is the other half of the server's
 # (`edge/src/approvals.rs`): the server records a durable request, and this
 # side *blocks on the row* until a human answers it, polling over the same
-# read-only connection every other read uses. `run_cell`'s cell timeout is
-# suspended while that request is open (`edge/src/kernels/mod.rs:hold`), which
+# read-only connection every other read uses. The command's timeout is
+# suspended while that request is open (`edge/src/shell/mod.rs:hold`), which
 # is what makes the wait real rather than a minute long.
 #
 # The policy is the `tools.policy` setting: a JSON map of tool key
 # (`sdk:<name>`, `mcp:<server>/<tool>`) to `{enabled, approval}`, holding only
 # what differs from the default (enabled, no approval). It is read at most
-# every `_POLICY_TTL` seconds, so a toggle in Settings reaches a running kernel
+# every `_POLICY_TTL` seconds, so a toggle in Settings reaches a running script
 # without any signal from the server; a policy that can't be read is the
 # default.
 
@@ -1193,12 +1195,13 @@ def _policed(fn):
 
 
 # ── Jobs ──────────────────────────────────────────────────────────────────────
-# Shell commands too long for a cell, run detached from the kernel: each in a
-# session of its own, so an interrupted cell or a restarted kernel doesn't
-# take it down. Local process management, not a server write, so nothing here
-# goes through the API. Under `$WORK_DIR/jobs`, a job is `<id>.json` (what was
-# started), `<id>.log` (its stdout and stderr) and `<id>.exit` (its exit code,
-# written by the shell that ran it) — files, so a restarted kernel finds them.
+# Shell commands too long for a `run` call, run detached from it: each in a
+# session of its own, so the call's end or timeout (which kill its process
+# group) doesn't take it down. Local process management, not a server write,
+# so nothing here goes through the API. Under `$WORK_DIR/jobs`, a job is
+# `<id>.json` (what was started), `<id>.log` (its stdout and stderr) and
+# `<id>.exit` (its exit code, written by the shell that ran it) — files, so a
+# later call finds them.
 
 _JOB_TAIL_BYTES = 64_000
 _job_procs: dict[str, Any] = {}
@@ -1265,10 +1268,11 @@ def _job_state(record: dict, lines: int | None) -> dict:
 def start_job(command: str | list[str], name: str | None = None) -> str:
     """Start a shell command in the background and return its job id at once.
 
-    For work longer than a cell's timeout — a big download, a build, a
-    training run. It runs in the kernel's working directory, in a session of
-    its own (interrupts and kernel restarts don't stop it), stdout and stderr
-    going to a log file. Check on it with job(id); stop it with stop_job(id).
+    For work longer than a `run` call's timeout — a big download, a build, a
+    training run. It runs in the current working directory (the workspace), in
+    a session of its own (the call ending or timing out doesn't stop it),
+    stdout and stderr going to a log file. Check on it with job(id); stop it
+    with stop_job(id).
 
     Args:
         command: A shell command line, or a list of arguments (quoted for you).
@@ -1410,7 +1414,7 @@ _CATEGORIES: dict[str, tuple[str, list]] = {
         [mcp_servers, mcp_tools, mcp_help, mcp_call],
     ),
     "jobs": (
-        "shell commands too long for a cell, run in the background with a log",
+        "shell commands too long for one `run` call, run in the background with a log",
         [start_job, job, stop_job, list_jobs],
     ),
 }

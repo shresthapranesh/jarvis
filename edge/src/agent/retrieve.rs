@@ -426,7 +426,7 @@ pub async fn earlier_episodes(pool: &SqlitePool, http: &reqwest::Client, convers
     Some(format!(
         "## Earlier in this conversation\n\nSummaries of stretches of this conversation that were compacted out of \
          context, retrieved because they look relevant to the current message. For the exact wording, \
-         `jarvis.read_conversation(limit=...)` in run_cell returns the original messages.\n\n{}",
+         `jarvis.read_conversation(limit=...)` in Python returns the original messages.\n\n{}",
         blocks.join("\n\n")
     ))
 }

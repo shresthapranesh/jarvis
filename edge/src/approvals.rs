@@ -334,10 +334,10 @@ mod tests {
 
     #[test]
     fn the_question_shows_the_arguments() {
-        let display = safe_args(&json!({"code": "rm -rf /", "n": [1, "a"]}));
+        let display = safe_args(&json!({"command": "rm -rf /", "n": [1, "a"]}));
         assert_eq!(
-            describe_call("run_cell", &display),
-            "Run `run_cell`?\nArgs: {\n  \"code\": \"rm -rf /\",\n  \"n\": \"[1, 'a']\"\n}\n\nReply 'approve' to run it, or 'deny' to skip it."
+            describe_call("run", &display),
+            "Run `run`?\nArgs: {\n  \"command\": \"rm -rf /\",\n  \"n\": \"[1, 'a']\"\n}\n\nReply 'approve' to run it, or 'deny' to skip it."
         );
         assert_eq!(denial_message("x", "Denied"), "Denied by a human: `x` was not run. Do not retry it \u{2014} continue without it, or say what you need and why.");
     }

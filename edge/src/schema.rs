@@ -224,10 +224,20 @@ async fn migrate(tx: &mut Transaction<'_, Sqlite>) -> sqlx::Result<()> {
     // The LangGraph store's import copied its values as BLOBs, which no
     // `kv_store` reader decodes as text.
     exec(tx, "UPDATE kv_store SET value = CAST(value AS TEXT) WHERE typeof(value) = 'blob'").await?;
+    exec(tx, RUN_CELL_POLICY).await?;
     backfill_artifact_message_ids(tx).await?;
     ensure_fts(tx).await;
     Ok(())
 }
+
+/// `run` replaced `run_cell`: a human's policy for the old tool (switched
+/// off, or approved first) carries over to the new one, unless `run` has its
+/// own. Without it, a `run_cell` gate would silently stop gating.
+const RUN_CELL_POLICY: &str = r#"UPDATE config_settings
+SET value = json_remove(json_set(value, '$."bound:run"', json(json_extract(value, '$."bound:run_cell"'))), '$."bound:run_cell"')
+WHERE key = 'tools.policy' AND json_valid(value)
+  AND json_type(value, '$."bound:run_cell"') IS NOT NULL
+  AND json_type(value, '$."bound:run"') IS NULL"#;
 
 /// `_backfill_artifact_message_ids`: once (a marker setting), each artifact
 /// without a message gets the newest assistant message at or before it.
@@ -431,6 +441,33 @@ mod tests {
         let statements: usize = tables.iter().map(|t| t.statements.len()).sum();
         assert_eq!(statements, SCHEMA.matches(";\n\n").count());
         assert!(tables.iter().all(|t| t.statements[0].starts_with("CREATE TABLE ") && t.statements[0].ends_with(')')));
+    }
+
+    #[tokio::test]
+    async fn a_run_cell_policy_carries_over_to_run() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE config_settings (key TEXT PRIMARY KEY, value TEXT)").execute(&pool).await.unwrap();
+        let policy = |v: &str| {
+            let v = v.to_string();
+            let pool = pool.clone();
+            async move {
+                sqlx::query("DELETE FROM config_settings").execute(&pool).await.unwrap();
+                sqlx::query("INSERT INTO config_settings VALUES ('tools.policy', ?)").bind(v).execute(&pool).await.unwrap();
+                sqlx::query(RUN_CELL_POLICY).execute(&pool).await.unwrap();
+                sqlx::query_scalar::<_, String>("SELECT value FROM config_settings").fetch_one(&pool).await.unwrap()
+            }
+        };
+        let json = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+        assert_eq!(
+            json(policy(r#"{"bound:run_cell": {"approval": true}, "bound:remember": {"enabled": false}}"#).await),
+            serde_json::json!({"bound:run": {"approval": true}, "bound:remember": {"enabled": false}})
+        );
+        // `run`'s own policy wins, and the old key is left as it was.
+        assert_eq!(
+            json(policy(r#"{"bound:run_cell": {"approval": true}, "bound:run": {"approval": false}}"#).await),
+            serde_json::json!({"bound:run_cell": {"approval": true}, "bound:run": {"approval": false}})
+        );
+        assert_eq!(policy("not json").await, "not json");
     }
 
     #[test]

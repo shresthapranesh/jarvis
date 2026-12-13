@@ -1,4 +1,4 @@
-"""`read()` by what a URL returns, `read_many()`, and the per-kernel cache.
+"""`read()` by what a URL returns, `read_many()`, and the on-disk cache.
 
 Nothing here touches the network: responses come from an `httpx.MockTransport`
 put where `read()` builds its client, and the PDFs are written by hand below.
@@ -84,14 +84,20 @@ class Site:
         return BASE + path
 
 
+@pytest.fixture(autouse=True)
+def cache_dir(tmp_path: Path, monkeypatch) -> Path:
+    """The read cache is on disk: each test gets a directory of its own."""
+    path = tmp_path / "read-cache"
+    monkeypatch.setattr(research, "_cache_root", path)
+    return path
+
+
 @pytest.fixture
 def site(monkeypatch) -> Iterator[Site]:
     s = Site()
     monkeypatch.setattr(research, "_transport", httpx.MockTransport(s))
     monkeypatch.setattr(research, "_read_cdp", lambda url: pytest.fail(f"went to the browser for {url}"))
-    research._cache_clear()
     yield s
-    research._cache_clear()
 
 
 ARTICLE = (
@@ -259,7 +265,7 @@ def test_the_cache_is_bounded_in_size(site, monkeypatch):
     research.read(site.serve("/b", "y" * 30, "text/plain"))
     research.read(BASE + "/a")
     assert site.hits == ["/a", "/b", "/a"]
-    assert research._cache_chars <= 50
+    assert research._cache_usage()[1] <= 50
 
 
 def test_an_explicit_browser_read_skips_text_the_browser_did_not_produce(site, monkeypatch):
@@ -275,6 +281,53 @@ def test_an_explicit_browser_read_skips_text_the_browser_did_not_produce(site, m
     assert "from the real browser" in research.read(url, browser=True)
     assert "from the real browser" in research.read(url, browser=True)  # now cached
     assert len(calls) == 1
+
+
+def test_the_cache_is_under_the_work_dir_by_default(monkeypatch, tmp_path):
+    monkeypatch.setattr(research, "_cache_root", None)
+    monkeypatch.setenv("WORK_DIR", str(tmp_path / "w"))
+    assert research._cache_dir() == tmp_path / "w" / "cache" / "read"
+
+
+def test_the_next_script_reads_from_the_cache(site, cache_dir):
+    """Each `run` call is a new process: a page one read, the next has."""
+    url = site.serve("/shared", "x" * 50 + "the tail", "text/plain")
+    research.read(url, max_chars=50)
+    code = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from tools import research\n"
+        "research._cache_root = Path(sys.argv[1])\n"
+        "research._fetch = lambda *a, **k: sys.exit('fetched again')\n"
+        "print(research.read(sys.argv[2], offset=50))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code, str(cache_dir), url], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    assert out.stdout.strip().endswith("the tail")
+    assert site.hits == ["/shared"]
+
+
+def test_writes_are_whole_or_absent(site, cache_dir):
+    """Concurrent writers to one entry: a reader sees one whole text, never a
+    mix, and no temporary file is left behind."""
+    url = BASE + "/racy"
+    texts = [chr(ord("a") + i) * 200_000 for i in range(6)]
+    threads = [threading.Thread(target=research._cache_put, args=(url, t, False)) for t in texts]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert research._cache_get(url, False) in texts
+    assert [p.name for p in cache_dir.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_an_entry_for_another_url_is_not_taken(cache_dir):
+    """The file is named by a hash; its header says which URL it holds."""
+    research._cache_put(BASE + "/one", "one", False)
+    path = research._cache_path(BASE + "/one")
+    path.rename(research._cache_path(BASE + "/two"))
+    assert research._cache_get(BASE + "/two", False) is None
 
 
 # ── read_many ────────────────────────────────────────────────────────────────
@@ -310,8 +363,6 @@ def test_read_many_survives_a_bad_url(site, monkeypatch):
 
 
 def test_read_many_takes_turns_in_the_browser(monkeypatch):
-    research._cache_clear()
-
     def refused(url: str) -> research._Body:
         raise httpx.ConnectError("blocked")
 
@@ -335,7 +386,6 @@ def test_read_many_takes_turns_in_the_browser(monkeypatch):
     out = research.read_many(urls)
     assert all(f"rendered {u}" in out[u] for u in urls)
     assert peak == 1
-    research._cache_clear()
 
 
 def test_read_many_is_reachable_from_read():
@@ -343,7 +393,7 @@ def test_read_many_is_reachable_from_read():
     assert research.read_many([]) == {}
 
 
-# ── Kernel start stays cheap ─────────────────────────────────────────────────
+# ── Importing stays cheap ─────────────────────────────────────────────────
 
 def test_importing_research_does_not_import_pypdf():
     code = "import sys, tools.research; print('pypdf' in sys.modules, 'playwright' in sys.modules)"

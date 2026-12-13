@@ -2,7 +2,7 @@
 //! watching — a port of `core/browser_stream.py` (change both).
 //!
 //! CDP's `Page.startScreencast` is the whole source: Chrome encodes the JPEGs.
-//! The edge is a second CDP client next to the kernel's Playwright one, on
+//! The edge is a second CDP client next to the agent's scripts' Playwright one, on
 //! the tab Playwright calls `pages[0]` (the first page `Target.setAutoAttach`
 //! reports), so the panel shows the page the agent is on.
 //!

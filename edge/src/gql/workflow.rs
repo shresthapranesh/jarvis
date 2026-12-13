@@ -232,7 +232,7 @@ pub async fn delete_workflow(pool: &SqlitePool, raw_id: &str, data: &super::Edge
     }
     tx.commit().await?;
     for t in teardowns {
-        t.finish(&data.kernels).await;
+        t.finish().await;
     }
     Ok(true)
 }

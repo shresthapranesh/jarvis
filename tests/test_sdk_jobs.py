@@ -1,6 +1,6 @@
-"""The `jobs` SDK category — shell commands too long for a cell, run detached
-with a log, found again from their files after the kernel that started them
-is gone. Real processes, under a throwaway `WORK_DIR`."""
+"""The `jobs` SDK category — shell commands too long for one `run` call, run
+detached with a log, found again from their files after the process that
+started them is gone. Real processes, under a throwaway `WORK_DIR`."""
 
 from __future__ import annotations
 
@@ -41,9 +41,9 @@ def test_a_job_runs_in_the_background_with_its_log_and_exit_code(sdk, work_dir: 
     assert Path(done["log"]).parent == work_dir / "jobs"
 
 
-def test_a_job_outlives_its_kernel_and_is_found_again(sdk):
+def test_a_job_outlives_the_process_that_started_it_and_is_found_again(sdk):
     job_id = sdk.start_job(["sh", "-c", "sleep 0.5; echo 'done here'"])
-    # As after a kernel restart: only the files are left.
+    # As in the next `run` call: only the files are left.
     sdk._job_procs.clear()
     assert sdk.job(job_id)["status"] == "running"
     done = _until(sdk, job_id, "exited")
@@ -80,3 +80,37 @@ def test_jobs_are_listed_newest_first_by_conversation(sdk, monkeypatch: pytest.M
     with pytest.raises(ValueError, match="No job 'nope'"):
         sdk.job("nope")
     assert "jarvis.start_job(command" in sdk.help("jobs")
+
+
+def test_a_job_survives_its_run_call_s_process_group_being_killed(sdk, work_dir: Path):
+    """The server kills a `run` command's process group when it ends or times
+    out; a job is in a session of its own, so it goes on."""
+    import signal
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parent.parent
+    code = (
+        "import time; from tools import sdk\n"
+        "print(sdk.start_job('sleep 1; echo survived'), flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    caller = subprocess.Popen(
+        [sys.executable, "-c", code], cwd=root, stdout=subprocess.PIPE, text=True, process_group=0
+    )
+    assert caller.stdout is not None
+    job_id = caller.stdout.readline().strip()
+    os.killpg(caller.pid, signal.SIGKILL)
+    caller.wait()
+    assert sdk.job(job_id)["status"] == "running"
+    done = _until_slow(sdk, job_id, "exited")
+    assert done["exit_code"] == 0 and done["tail"] == "survived"
+
+
+def _until_slow(sdk, job_id: str, status: str) -> dict:
+    for _ in range(100):
+        state = sdk.job(job_id)
+        if state["status"] == status:
+            return state
+        time.sleep(0.1)
+    raise AssertionError(f"never {status}: {state}")

@@ -25,8 +25,8 @@ pub async fn reachable(pool: &SqlitePool, http: &reqwest::Client) -> bool {
     crate::browser::endpoint_live(http, &cdp_url(pool).await).await
 }
 
-/// `browserActivity` (`mutations/browser.py` — change both): the kernel's
-/// "I am in the browser right now", as a `browser_step` on the
+/// `browserActivity` (`mutations/browser.py` — change both): a `run`
+/// command's "I am in the browser right now", as a `browser_step` on the
 /// conversation's live run. A worker's run is Python's to append to.
 #[derive(Default)]
 pub struct BrowserMutation;

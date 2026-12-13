@@ -162,3 +162,33 @@ async def test_read_conversation_errors_are_explicit(database, sdk):
         sdk.read_conversation()
     with pytest.raises(LookupError):
         sdk.read_conversation("nope")
+
+
+def test_the_scope_is_what_the_server_put_in_the_environment(tmp_path: Path):
+    """A `run` command's `import jarvis` is scoped by `JARVIS_CONVERSATION_ID`
+    / `JARVIS_PROJECT_ID` — set by the server, not chosen by the agent — and
+    is the SDK itself (`tools/jarvis.py`), help included."""
+    import os
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parent.parent
+    code = (
+        "import jarvis, tools.sdk\n"
+        "print(jarvis is tools.sdk, jarvis._conversation_id, jarvis._project_id, 'jobs' in jarvis.help())\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("JARVIS_")}
+    env.update(
+        PYTHONPATH=f"{root}:{root / 'tools'}",
+        WORK_DIR=str(tmp_path),
+        JARVIS_CONVERSATION_ID="conv-1",
+        JARVIS_PROJECT_ID="p1",
+    )
+    run = lambda env: subprocess.run(  # noqa: E731
+        [sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert run(env) == ["True", "conv-1", "p1", "True"]
+    # Unscoped: no conversation, no project — empty is unset too.
+    env.update(JARVIS_CONVERSATION_ID="")
+    del env["JARVIS_PROJECT_ID"]
+    assert run(env) == ["True", "None", "None", "True"]

@@ -1,5 +1,6 @@
 //! Process configuration, resolved the way `core/config.py` resolves it, so
-//! the kernels' `jarvis` SDK and the server agree on which database they share.
+//! the `jarvis` SDK in the agent's commands and the server agree on which
+//! database they share.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -16,18 +17,18 @@ pub struct Config {
     pub checkpoints_db: PathBuf,
     /// The built SPA (`static/dist` under the app), when it exists.
     pub static_dir: Option<PathBuf>,
-    /// The jarvis checkout: kernels run there, with it on `sys.path`.
+    /// The jarvis checkout: on the agent's commands' `PYTHONPATH`.
     pub app_dir: PathBuf,
-    /// The interpreter kernels run on: `JARVIS_KERNEL_PYTHON`, else the
-    /// checkout's `.venv`, else `python3` on the PATH.
-    pub kernel_python: PathBuf,
+    /// jarvis's interpreter (`python()`): `python` in the agent's commands,
+    /// and what code automations run on.
+    pub python: PathBuf,
     /// `WORK_DIR`, as given: the browser's default profile is under it.
     pub work_dir: PathBuf,
 }
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        // Same `.env` the kernels' Python loads, so WORK_DIR / DATABASE_URL
+        // Same `.env` the SDK's Python loads, so WORK_DIR / DATABASE_URL
         // set there apply to both.
         let _ = dotenvy::dotenv();
 
@@ -40,7 +41,7 @@ impl Config {
             _ => resolve(work_dir()?).join("artifacts"),
         });
         let checkpoints_db = env_path("CHECKPOINTS_DB").unwrap_or(work_dir()?.join("checkpoints.db"));
-        // The jarvis checkout: where kernels run, and where the SPA was built.
+        // The jarvis checkout: the SDK the agent imports, and where the SPA was built.
         let app_dir = app_dir();
         let static_dir = Some(app_dir.join("static").join("dist")).filter(|d| d.join("index.html").is_file());
         Ok(Self {
@@ -49,10 +50,24 @@ impl Config {
             artifacts_dir,
             checkpoints_db,
             static_dir,
-            kernel_python: python_in(&app_dir),
+            python: python_in(&app_dir),
             work_dir: work_dir()?,
             app_dir: resolve(app_dir),
         })
+    }
+}
+
+impl Config {
+    /// Where the SDK in a `run` command finds what the server uses — the
+    /// database, `WORK_DIR`, the artifacts — made absolute, since the command
+    /// works in its workspace, not where the server was started.
+    pub fn command_env(&self) -> Vec<(String, String)> {
+        let db = std::path::absolute(&self.db_path).unwrap_or_else(|_| self.db_path.clone());
+        vec![
+            ("WORK_DIR".into(), resolve(self.work_dir.clone()).display().to_string()),
+            ("DATABASE_URL".into(), format!("sqlite:///{}", db.display())),
+            ("ARTIFACTS_DIR".into(), self.artifacts_dir.display().to_string()),
+        ]
     }
 }
 
@@ -112,6 +127,12 @@ pub fn staging_dir() -> PathBuf {
     resolve(work_dir().unwrap_or_default()).join("staging")
 }
 
+/// The agent's workspaces, a directory per conversation (`shell/`):
+/// `$WORK_DIR/workspaces`. A `run` command's working directory.
+pub fn workspaces_dir() -> PathBuf {
+    resolve(work_dir().unwrap_or_default()).join("workspaces")
+}
+
 /// `$WORK_DIR`, else `~/.jarvis`.
 fn work_dir() -> Result<PathBuf, String> {
     match std::env::var("WORK_DIR") {
@@ -124,15 +145,16 @@ fn work_dir() -> Result<PathBuf, String> {
 }
 
 /// The jarvis checkout: `JARVIS_APP_DIR`, else the working directory.
-/// The interpreter jarvis's Python runs on — kernels, and code
-/// automations (`sys.executable` in Python): `JARVIS_KERNEL_PYTHON`, else the
-/// checkout's `.venv`, else `python3` on the PATH.
+/// The interpreter jarvis's Python runs on — `python` in the agent's `run`
+/// commands, and code automations (`sys.executable` in Python):
+/// `JARVIS_PYTHON` (or the older `JARVIS_KERNEL_PYTHON`), else the checkout's
+/// `.venv`, else `python3` on the PATH.
 pub fn python() -> PathBuf {
     python_in(&app_dir())
 }
 
 fn python_in(app_dir: &Path) -> PathBuf {
-    env_path("JARVIS_KERNEL_PYTHON").unwrap_or_else(|| {
+    env_path("JARVIS_PYTHON").or_else(|| env_path("JARVIS_KERNEL_PYTHON")).unwrap_or_else(|| {
         Some(app_dir.join(".venv").join("bin").join("python")).filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("python3"))
     })
 }

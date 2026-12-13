@@ -6,7 +6,7 @@ consolidation merge (`edge/src/consolidate/dedupe.rs`, a port, difflib's ratio
 included). Answering differently in the two would let a fact one rejects slip
 in through the other — a change here is made there too.
 
-Dependency-free (re + difflib): the kernel imports it at boot.
+Dependency-free (re + difflib): the SDK imports it, in every script that uses `jarvis`.
 """
 
 from __future__ import annotations

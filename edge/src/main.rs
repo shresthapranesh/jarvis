@@ -1,5 +1,5 @@
-//! jarvis-edge — the jarvis server and command line. Only the agent's
-//! notebook kernels run Python. See `edge/README.md`.
+//! jarvis-edge — the jarvis server and command line. Python is only what
+//! the agent's `run` commands import (`tools/`). See `edge/README.md`.
 
 mod agent;
 mod approvals;
@@ -17,7 +17,6 @@ mod discovery;
 mod gql;
 mod graphql;
 mod jobs;
-mod kernels;
 mod llm;
 mod logs;
 mod mcp;
@@ -29,6 +28,7 @@ mod rest;
 mod runs;
 mod schedule;
 mod schema;
+mod shell;
 mod transcribe;
 mod uploads;
 mod web;
@@ -53,8 +53,6 @@ pub struct AppState {
     pub runs: Arc<runs::Registry>,
     /// Every timer, and the board dispatcher (`schedule.rs`).
     pub scheduler: Arc<schedule::Scheduler>,
-    /// The agent's notebooks (`kernels/`).
-    pub kernels: Arc<kernels::Kernels>,
     /// MCP servers (`mcp/`).
     pub mcp: Arc<mcp::Mcp>,
     /// The live view of the agent's browser (`browser/`).
@@ -72,7 +70,6 @@ const HOOKS: &[&str] = &[
     "--maintenance-due",
     "--maintenance-run",
     "--startup-sweep",
-    "--kernel-cells",
     "--replay-events",
     "--init-db",
 ];
@@ -95,11 +92,6 @@ fn bare_schema(pool: sqlx::SqlitePool, runs: Arc<runs::Registry>) -> gql::EdgeSc
         tz: chrono_tz::Tz::UTC,
         http: reqwest::Client::new(),
         scheduler: schedule::Scheduler::new(pool.clone(), runs.clone(), chrono_tz::Tz::UTC),
-        kernels: kernels::Kernels::new(
-            kernels::Launch { python: Default::default(), dir: Default::default(), env: vec![] },
-            ".".as_ref(),
-            pool.clone(),
-        ),
         mcp: mcp::Mcp::new(pool.clone(), Default::default()),
     };
     gql::build(pool, data, runs)
@@ -255,37 +247,27 @@ async fn serve() {
     // `--startup-sweep`: what a start recovers and sweeps, then exit — for
     // the tests that seed a database, sweep it, and copy it.
     if std::env::args().any(|a| a == "--startup-sweep") {
-        let launch = kernels::Launch { python: config.kernel_python.clone(), dir: config.app_dir.clone(), env: vec![] };
-        let kernels = kernels::Kernels::new(launch, &config.app_dir, pool.clone());
-        agent::recover(&pool, &kernels, &config.artifacts_dir).await;
-        return;
-    }
-    // `--kernel-cells`: the notebooks, driven from stdin — one JSON command
-    // per line, `{"key", "code", "timeout"?, "conversation_id"?,
-    // "project_id"?}` to run a cell or `{"shutdown": key}`, each answered
-    // with one JSON line. The kernel tests diff this against `core/kernels.py`.
-    if std::env::args().any(|a| a == "--kernel-cells") {
-        let launch = kernels::Launch { python: config.kernel_python.clone(), dir: config.app_dir.clone(), env: vec![] };
-        let kernels = kernels::Kernels::new(launch, &config.app_dir, pool.clone());
-        kernel_cells(&kernels).await;
-        kernels.shutdown_all().await;
+        agent::recover(&pool, &config.artifacts_dir).await;
         return;
     }
     let http = reqwest::Client::new();
     let runs: Arc<runs::Registry> = Default::default();
     let scheduler = schedule::Scheduler::new(pool.clone(), runs.clone(), tz);
-    let kernels = kernels::Kernels::new(
-        kernels::Launch {
-            python: config.kernel_python.clone(),
-            dir: config.app_dir.clone(),
-            // The SDK in a kernel talks to this edge, wherever it listens.
-            env: match std::env::var("JARVIS_API_URL") {
-                Ok(v) if !v.is_empty() => vec![],
-                _ => vec![("JARVIS_API_URL".into(), format!("http://127.0.0.1:{}/graphql", config.bind.port()))],
+    let shell = shell::Shell::new(
+        shell::Launch {
+            python: config.python.clone(),
+            app_dir: config.app_dir.clone(),
+            env: {
+                let mut env = config.command_env();
+                // The SDK in a command talks to this edge, wherever it listens.
+                if !std::env::var("JARVIS_API_URL").is_ok_and(|v| !v.is_empty()) {
+                    env.push(("JARVIS_API_URL".into(), format!("http://127.0.0.1:{}/graphql", config.bind.port())));
+                }
+                env
             },
         },
-        &config.app_dir,
         pool.clone(),
+        config::workspaces_dir(),
     );
     let mcp = mcp::Mcp::new(pool.clone(), config.app_dir.clone());
     // Each server listed once, in the background, before anything asks.
@@ -300,7 +282,6 @@ async fn serve() {
         tz,
         http: http.clone(),
         scheduler: scheduler.clone(),
-        kernels: kernels.clone(),
         mcp: mcp.clone(),
     };
     let schema = gql::build(pool.clone(), data, runs.clone());
@@ -308,10 +289,9 @@ async fn serve() {
     tokio::spawn(sweep_pending_runs(runs.clone(), pool.clone()));
 
     bots::spawn(pool.clone(), runs.clone());
-    tokio::spawn(kernels.clone().reap_forever());
     // The chat turns the edge runs itself (`agent/`), and the recovery of any
     // a previous edge left running.
-    tokio::spawn(agent::Agent::new(pool.clone(), runs.clone(), kernels.clone(), mcp.clone(), Some(scheduler.clone()), config.artifacts_dir.clone()).run());
+    tokio::spawn(agent::Agent::new(pool.clone(), runs.clone(), shell, mcp.clone(), Some(scheduler.clone()), config.artifacts_dir.clone()).run());
 
     tracing::info!("jarvis on {} · db {}", config.bind, config.db_path.display());
 
@@ -327,7 +307,6 @@ async fn serve() {
         http,
         runs,
         scheduler,
-        kernels: kernels.clone(),
         mcp,
         screencast,
     };
@@ -350,8 +329,6 @@ async fn serve() {
         .with_graceful_shutdown(shutdown())
         .await
         .expect("server");
-    // The kernels don't outlive the server.
-    kernels.shutdown_all().await;
 }
 
 /// Runs whose job ended before the agent loop took it.
@@ -360,35 +337,6 @@ async fn sweep_pending_runs(runs: Arc<runs::Registry>, pool: sqlx::SqlitePool) {
     loop {
         tick.tick().await;
         runs.sweep_pending(&pool).await;
-    }
-}
-
-async fn kernel_cells(kernels: &kernels::Kernels) {
-    use std::io::{BufRead, Write};
-    for line in std::io::stdin().lock().lines() {
-        let cmd: serde_json::Value = serde_json::from_str(&line.expect("stdin")).expect("a JSON command");
-        let text = |key: &str| cmd[key].as_str().map(str::to_string);
-        let out = if let Some(key) = text("shutdown") {
-            kernels.shutdown(&key).await;
-            serde_json::json!({"ok": true})
-        } else {
-            let (key, code) = (text("key").expect("key"), text("code").expect("code"));
-            let timeout = cmd["timeout"].as_f64().filter(|t| t.is_finite() && *t > 0.0).unwrap_or(60.0);
-            let (conversation_id, project_id) = (text("conversation_id"), text("project_id"));
-            let cell = kernels::Cell {
-                code: &code,
-                timeout: std::time::Duration::from_secs_f64(timeout),
-                conversation_id: conversation_id.as_deref(),
-                project_id: project_id.as_deref(),
-            };
-            match kernels.run(&key, &cell).await {
-                Ok(output) => serde_json::json!({"output": output}),
-                Err(error) => serde_json::json!({"error": error}),
-            }
-        };
-        let mut stdout = std::io::stdout().lock();
-        let _ = writeln!(stdout, "{out}");
-        let _ = stdout.flush();
     }
 }
 

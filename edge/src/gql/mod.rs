@@ -85,8 +85,6 @@ pub struct EdgeData {
     pub http: reqwest::Client,
     /// A board mutation that readies a card runs a dispatch pass at once.
     pub scheduler: Arc<crate::schedule::Scheduler>,
-    /// A deleted conversation's notebook goes with it.
-    pub kernels: Arc<crate::kernels::Kernels>,
     /// The MCP servers and their tools.
     pub mcp: Arc<crate::mcp::Mcp>,
 }

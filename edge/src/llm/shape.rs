@@ -217,7 +217,7 @@ fn tool_image(m: &Message, p: &Part) -> bool {
     m.role == Role::Tool && matches!(p, Part::Typed(Typed::Image(_)))
 }
 
-/// Whether a tool result carries an image part (`run_cell`'s).
+/// Whether a tool result carries an image part (`run`'s).
 pub fn has_tool_images(messages: &[Message]) -> bool {
     messages.iter().any(|m| parts(m).iter().any(|p| tool_image(m, p)))
 }

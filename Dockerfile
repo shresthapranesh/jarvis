@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 #
 # Whole-app container for jarvis. The container IS the security boundary: the
-# agent runs arbitrary Python via run_cell, so run this on isolated / non-personal
+# agent runs arbitrary shell commands via `run`, so run this on isolated / non-personal
 # hardware and treat the box as compromisable. See docs/DEPLOY.md.
 
 ############################
@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 #################################################
 # Stage 3 — runtime: the server, and the Python  #
-# the agent's notebook kernels run on            #
+# the agent's `run` commands use                 #
 #################################################
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS runtime
 
@@ -89,7 +89,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').getcode()==200 else 1)"
 
 # The server binds 0.0.0.0 INSIDE the container; publish to 127.0.0.1 on the
-# host (compose). Its kernels run the Python in /app (tools/, .venv).
+# host (compose). The agent's commands use the Python in /app (tools/, .venv).
 ENV JARVIS_EDGE_BIND=0.0.0.0:8000 \
     JARVIS_APP_DIR=/app
 CMD ["jarvis-edge"]

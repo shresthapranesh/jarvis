@@ -234,6 +234,11 @@ impl Edge {
         Edge { url: String::new(), pool, http: reqwest::Client::new(), work_dir, server: None, env: Vec::new() }
     }
 
+    /// Its `WORK_DIR`.
+    pub fn work_dir(&self) -> &Path {
+        &self.work_dir
+    }
+
     /// An environment variable for the server `start` starts.
     pub fn env(&mut self, name: &str, value: &str) {
         self.env.push((name.into(), value.into()));

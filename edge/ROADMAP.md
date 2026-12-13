@@ -1,12 +1,13 @@
 # Moving jarvis to Rust — what's left
 
-The goal is everything in Rust. Only the notebook kernel and the `jarvis`
-SDK inside it stay Python, because the agent writes Python in `run_cell`.
-The Python server and runtime are gone; the SDK needs nothing but the
-standard library, `httpx` and the browser libraries.
+The goal is everything in Rust. Only the `jarvis` SDK, the web and the
+browser tools (`tools/`) stay Python, imported by the scripts the agent runs
+with `run`. The Python server, its runtime and the notebook kernels are gone;
+the SDK needs nothing but the standard library, `httpx` and the browser
+libraries.
 
-Next: taking the kernel out and the SDK, web and browser into Rust, so
-Python becomes optional — the plan is `PYTHON_EXIT.md`.
+Next: the SDK, web and browser into Rust, so Python becomes optional — the
+plan is `PYTHON_EXIT.md`.
 
 Sizes are relative: S ≈ a session, M ≈ a few, L ≈ many. Tick an item when
 it's on `main`.
@@ -18,7 +19,7 @@ it's on `main`.
 - [x] Telegram and Discord bots (PR #78)
 - [x] Transcript out of LangGraph, into `database.db` (2a)
 - [x] Model clients: Gemini, Ollama, OpenRouter, Meta, OpenAI-compatible endpoints (PR #80)
-- [x] Notebook kernels run by the edge (PR #80)
+- [x] Notebook kernels run by the edge (PR #80), then replaced by the stateless `run` tool (`PYTHON_EXIT.md`, phase 1)
 - [x] Agent loop: chat turns, retrieval, embeddings, summarizing (PR #81)
 - [x] Automations and board tasks run in the edge (PR #82)
 - [x] Board writes, conversation deletes, model change (PR #83)
@@ -125,7 +126,7 @@ gone, before `server/` can be deleted.
   errors in Rust. Only `run` with `JARVIS_AGENT_RUNTIME=python` still execs
   `main.py` — S
 
-**The kernel** (stays Python by design) — what it still imports
+**The SDK** (Python until `PYTHON_EXIT.md` phase 2) — what it still imports
 
 - [x] The `jarvis` SDK stands alone: paths from the environment as the server
   resolves them, the tool policy read from its setting, `search_memory`'s

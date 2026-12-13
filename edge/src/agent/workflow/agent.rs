@@ -2,9 +2,10 @@
 //! agent, refine, sequential, parallel or loop node — a change is made in both.
 //!
 //! The agent is the chat agent — its system prompt and retrieval, its tools
-//! and their policy — on a history of its own in memory and a kernel of its
-//! own (`configurable.thread_id` is a fresh uuid in Python, so its kernel
-//! key is too; here the kernel is also shut down when the agent is done).
+//! and their policy — on a history of its own in memory (`configurable.thread_id`
+//! is a fresh uuid in Python, so its thread id is too). Its `run` commands
+//! work in its conversation's workspace, or, with none, a scratch one
+//! removed when it is done.
 //! Only its streamed text leaves it, as `node_token`; everything else it
 //! emits went nowhere in Python and goes nowhere here. Its model and tool
 //! calls count against the workflow's budget. Nothing hands over to
@@ -39,13 +40,19 @@ const RECURSION_LIMIT: u32 = 100;
 /// `node_id` — or why it failed.
 pub async fn run_text(env: &Env<'_>, node_id: &str, model: &str, query: String) -> Result<String, String> {
     let mut node = NodeAgent::new(env, node_id, model, &query).await?;
-    let kernel = workers::Kernel::new(env.agent.kernels.clone(), node.thread_id.clone());
     node.seat = Seat::open(env, node_id, model, &node.thread_id, &query).await;
+    // With a conversation, its workspace — deleted with it; else a scratch one.
+    let _scratch = match &node.seat {
+        Some(_) => {
+            node.workspace = env.agent.shell.workspace(&node.thread_id).await;
+            None
+        }
+        None => Some(node.scratch()),
+    };
     let answer = node.run(query).await;
     if let Some(seat) = node.seat.take() {
         seat.close(std::mem::take(&mut node.history), model, answer.as_ref().err()).await;
     }
-    kernel.shutdown().await;
     answer.map(|_| std::mem::take(&mut node.text))
 }
 
@@ -236,13 +243,12 @@ impl Drop for Seat {
 pub const SURFACE: &str = "workflow";
 
 /// The agent's last reply — `main.py run`'s `agent.ainvoke(...)["messages"][-1]`:
-/// the same agent, on a history and kernel of its own, with no conversation.
+/// the same agent, on a history and a scratch workspace of its own, with no
+/// conversation.
 pub async fn run_reply(env: &Env<'_>, model: &str, query: String) -> Result<Message, String> {
     let mut node = NodeAgent::new(env, "", model, &query).await?;
-    let kernel = workers::Kernel::new(env.agent.kernels.clone(), node.thread_id.clone());
-    let answer = node.run(query).await;
-    kernel.shutdown().await;
-    answer
+    let _scratch = node.scratch();
+    node.run(query).await
 }
 
 struct NodeAgent<'a, 'e> {
@@ -256,6 +262,8 @@ struct NodeAgent<'a, 'e> {
     ends: Endpoints,
     retrieved: Vec<Segment>,
     thread_id: String,
+    /// Where its `run` commands work.
+    workspace: std::path::PathBuf,
     /// Its conversation, in a workflow's run.
     seat: Option<Seat>,
     /// What it and the model said, kept for its conversation's thread.
@@ -288,12 +296,21 @@ impl<'a, 'e> NodeAgent<'a, 'e> {
             ends,
             retrieved,
             thread_id,
+            workspace: Default::default(),
             seat: None,
             history: vec![],
             todos: vec![],
             text: String::new(),
             steps: 0,
         })
+    }
+
+    /// A scratch workspace for an agent with no conversation, gone when
+    /// the guard is dropped.
+    fn scratch(&mut self) -> crate::shell::workspace::Scratch {
+        let scratch = self.env.agent.shell.scratch();
+        self.workspace = scratch.path().to_path_buf();
+        scratch
     }
 
     /// The loop, to the reply with no tool calls.
@@ -449,11 +466,17 @@ impl<'a, 'e> NodeAgent<'a, 'e> {
     async fn run_native(&mut self, native: Native) -> Result<String, String> {
         let agent = self.env.agent;
         match native {
-            Native::RunCell { code, timeout } => {
+            Native::Run { command, timeout } => {
                 // With a conversation, the SDK is scoped to it.
                 let conversation_id = self.seat.as_ref().map(|_| self.thread_id.as_str());
-                let cell = crate::kernels::Cell { code: &code, timeout, conversation_id, project_id: None };
-                agent.kernels.run(&self.thread_id, &cell).await
+                let cmd = crate::shell::Command {
+                    command: &command,
+                    timeout,
+                    workspace: &self.workspace,
+                    conversation_id,
+                    project_id: None,
+                };
+                agent.shell.run(&cmd).await.map(|out| out.text())
             }
             Native::WriteTodos { todos } => {
                 let items: Vec<Value> = todos.iter().map(|t| json!({"text": t, "status": "pending"})).collect();
@@ -481,11 +504,10 @@ impl<'a, 'e> NodeAgent<'a, 'e> {
                 })
             }
             Native::WriteArtifact { title, content, file_path, artifact_id } => {
-                let cwd = crate::config::app_dir();
                 let scope = artifacts::Scope {
                     pool: &agent.pool,
                     dir: &agent.artifacts_dir,
-                    cwd: &cwd,
+                    cwd: &self.workspace,
                     conversation_id: self.seat.as_ref().map(|_| self.thread_id.as_str()),
                     message_id: self.seat.as_ref().map(|s| s.message_id.as_str()),
                 };
@@ -529,6 +551,7 @@ impl<'a, 'e> NodeAgent<'a, 'e> {
             ends: self.ends.clone(),
             cache: turn::honors_cache_control(self.model),
             notes,
+            workspace: &self.workspace,
         };
         let meter = self.env.meter.clone();
         let note = move |n: workers::Note| match (n, &meter) {

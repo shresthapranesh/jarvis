@@ -327,7 +327,7 @@ pub async fn delete_automation(pool: &SqlitePool, raw_id: &str, data: &EdgeData)
     tx.commit().await?;
     data.scheduler.schedules_changed();
     for t in teardowns {
-        t.finish(&data.kernels).await;
+        t.finish().await;
     }
     Ok(true)
 }
