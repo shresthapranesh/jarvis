@@ -5,6 +5,9 @@ SDK inside it stay Python, because the agent writes Python in `run_cell`.
 The Python server and runtime are gone; the SDK needs nothing but the
 standard library, `httpx` and the browser libraries.
 
+Next: taking the kernel out and the SDK, web and browser into Rust, so
+Python becomes optional — the plan is `PYTHON_EXIT.md`.
+
 Sizes are relative: S ≈ a session, M ≈ a few, L ≈ many. Tick an item when
 it's on `main`.
 
