@@ -232,6 +232,7 @@ CREATE TABLE conversations (
 	parent_id VARCHAR, 
 	agent_role VARCHAR, 
 	spawned_by VARCHAR, 
+	forked_from VARCHAR, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(project_id) REFERENCES projects (id)
 );

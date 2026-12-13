@@ -34,12 +34,15 @@ pub struct Conversation {
     /// A sub-agent's conversation: the one whose agent spawned it.
     #[graphql(skip)]
     pub parent_id: Option<String>,
+    /// Retried from one of another conversation's replies: that conversation.
+    #[graphql(skip)]
+    pub forked_from: Option<String>,
 }
 
 /// Selects from `conversations` unaliased; `last_active_at` is a column alias,
 /// so a query can `ORDER BY` it.
 pub const CONVERSATION_COLUMNS: &str = "id, title, model, surface, pinned, ephemeral, project_id, created_at, effort, parent_id, \
-     COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = conversations.id), created_at) \
+     forked_from, COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = conversations.id), created_at) \
      AS last_active_at";
 
 impl Conversation {
@@ -68,6 +71,15 @@ impl Conversation {
     async fn parent(&self, ctx: &Context<'_>) -> Result<Option<Conversation>> {
         match &self.parent_id {
             Some(parent) => Conversation::by_id(ctx.data()?, parent).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The conversation this one was forked from by retrying one of its
+    /// replies (`retryMessage`); none once that one is deleted.
+    async fn forked_from(&self, ctx: &Context<'_>) -> Result<Option<Conversation>> {
+        match &self.forked_from {
+            Some(source) => Conversation::by_id(ctx.data()?, source).await,
             None => Ok(None),
         }
     }

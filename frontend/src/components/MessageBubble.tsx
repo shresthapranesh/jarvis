@@ -439,6 +439,8 @@ export function StreamingBubble({
 interface MessageBubbleProps {
   message: Message;
   onShowSteps?: (steps: Step[]) => void;
+  /** Answers this reply's message again, in a new conversation forked before it. */
+  onRetry?: (messageId: string) => Promise<void>;
   /** Artifacts this message produced, rendered as cards beneath it. */
   artifacts?: ArtifactCard[];
   onOpenArtifact?: (id: string) => void;
@@ -461,6 +463,24 @@ function CopyIcon() {
     >
       <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+function RetryIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <polyline points="1 4 1 10 7 10" />
+      <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
     </svg>
   );
 }
@@ -566,12 +586,24 @@ const sourceStyles = stylex.create({
 export function MessageBubble({
   message,
   onShowSteps,
+  onRetry,
   artifacts,
   onOpenArtifact,
   openArtifactId,
   appear = true,
 }: MessageBubbleProps) {
   const [copied, setCopied] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+
+  async function retry() {
+    if (!onRetry || retrying) return;
+    setRetrying(true);
+    try {
+      await onRetry(message.id);
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   function copyText(text: string) {
     navigator.clipboard.writeText(text);
@@ -636,6 +668,18 @@ export function MessageBubble({
         >
           {copied ? <CheckIcon /> : <CopyIcon />}
         </button>
+        {onRetry && message.status !== 'running' && (
+          <button
+            {...stylex.props(actions.copy)}
+            onClick={retry}
+            disabled={retrying}
+            title="Retry in a new conversation"
+            aria-label="Retry in a new conversation"
+            type="button"
+          >
+            <RetryIcon />
+          </button>
+        )}
         {message.steps.length > 0 && (
           <button
             {...stylex.props(chipBtn.base, actions.steps)}

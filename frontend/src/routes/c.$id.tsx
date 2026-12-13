@@ -42,6 +42,7 @@ import {fetchConversationTask} from '../relay/ConversationTaskQuery';
 import {commitDiscardConversation} from '../relay/DiscardConversationMutation';
 import {decodeGlobalId, encodeGlobalId} from '../relay/globalId';
 import {commitQueueMessage} from '../relay/QueueMessageMutation';
+import {commitRetryMessage} from '../relay/RetryMessageMutation';
 import {commitStartTask} from '../relay/StartTaskMutation';
 import {commitStopTask} from '../relay/StopTaskMutation';
 import {todoListQuery} from '../relay/TodoListQuery';
@@ -493,6 +494,18 @@ function ConversationPage() {
     }
   }
 
+  // A retry never edits this conversation: the server forks it before the
+  // reply's message and answers that message again there, so we follow it.
+  async function handleRetry(messageId: string) {
+    try {
+      const {taskId, conversationId} = await commitRetryMessage(messageId);
+      void refreshConversationList();
+      await navigate({to: '/c/$id', params: {id: conversationId}, search: {task: taskId}});
+    } catch (err) {
+      toast.push((err as Error).message || 'Could not retry that reply.', 'error');
+    }
+  }
+
   async function handleRename(title: string) {
     try {
       // The mutation returns the record, so Relay updates this header in place;
@@ -628,6 +641,7 @@ function ConversationPage() {
         title={data.title ?? null}
         project={data.project ?? null}
         parent={data.parent ?? null}
+        forkedFrom={data.forkedFrom ?? null}
         createdAt={data.createdAt}
         runState={pendingInterrupt ? 'waiting' : isActive ? 'running' : null}
         spine={showSpine}
@@ -671,6 +685,7 @@ function ConversationPage() {
         containerRef={containerRef}
         isLoadingOlder={isLoadingPrevious}
         onShowSteps={handleShowSteps}
+        onRetry={data.surface === 'web' ? handleRetry : undefined}
         browsing={browsing}
         onOpenBrowser={handleOpenBrowser}
         artifactsByMessage={artifactsByMessage}

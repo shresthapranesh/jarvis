@@ -162,6 +162,10 @@ async fn migrate(tx: &mut Transaction<'_, Sqlite>) -> sqlx::Result<()> {
         }
     }
     exec(tx, "CREATE INDEX IF NOT EXISTS ix_conversations_parent_id ON conversations (parent_id)").await?;
+    // A conversation retried from one of another's replies: that one.
+    if !conv.contains("forked_from") {
+        exec(tx, "ALTER TABLE conversations ADD COLUMN forked_from VARCHAR").await?;
+    }
     let auto = columns(tx, "automations").await?;
     if !auto.contains("notifications") {
         exec(tx, "ALTER TABLE automations ADD COLUMN notifications TEXT").await?;

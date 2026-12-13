@@ -10,6 +10,7 @@ pub mod browser;
 pub mod codec;
 pub mod conversation;
 pub mod events;
+pub mod fork;
 pub mod mcp;
 pub mod memory;
 pub mod model_sync;
@@ -70,6 +71,7 @@ pub struct Mutation(
     memory::MemoryMutation,
     runs::RunMutation,
     start::StartMutation,
+    fork::ForkMutation,
 );
 
 pub type EdgeSchema = Schema<Query, Mutation, runs::RunSubscription>;
