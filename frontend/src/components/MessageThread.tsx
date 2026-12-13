@@ -30,7 +30,6 @@ interface Props {
    * `.page.has-spine #messages`, which no compiled style can express.
    */
   hasSpine?: boolean;
-  spineCollapsed?: boolean;
   /** The steps panel is open; on a wide screen the thread makes room for it. */
   panelOpen?: boolean;
   /** Artifacts keyed by the assistant message that produced them. */
@@ -65,7 +64,6 @@ export function MessageThread({
   isLoadingOlder,
   onShowSteps,
   hasSpine,
-  spineCollapsed,
   panelOpen,
   artifactsByMessage,
   streamingArtifacts,
@@ -84,7 +82,6 @@ export function MessageThread({
       {...stylex.props(
         styles.scroller,
         hasSpine && styles.scrollerWithSpine,
-        hasSpine && spineCollapsed && styles.scrollerWithSpineCollapsed,
         panelOpen && styles.scrollerWithPanel,
       )}
     >
@@ -159,18 +156,6 @@ const styles = stylex.create({
     paddingInlineEnd: {
       default: `calc(${layout.spineW} + ${space.s5})`,
       // Below this the rail is hidden entirely, so the reservation goes too.
-      '@media (max-width: 1100px)': space.s5,
-    },
-  },
-  /**
-   * A settled rail is 36px, so reserving 208 for it would give away the width
-   * collapsing it was meant to reclaim. Applied after `scrollerWithSpine` so
-   * it wins. Hovering the rail expands it *over* this padding rather than
-   * pushing it — the rail is `position: fixed`, so nothing reflows.
-   */
-  scrollerWithSpineCollapsed: {
-    paddingInlineEnd: {
-      default: `calc(${layout.spineCollapsedW} + ${space.s5})`,
       '@media (max-width: 1100px)': space.s5,
     },
   },

@@ -175,7 +175,6 @@ function ConversationPage() {
     {conversationId: id},
     {fetchPolicy: 'store-and-network'},
   );
-  const totalArtifactCount = Math.max(artifactListData.artifacts.length, artifacts.length);
 
   // Artifacts render under the assistant message that produced them, keyed by
   // the `messageId` the write stamps (tools/artifacts.py). Rows predating that
@@ -579,17 +578,8 @@ function ConversationPage() {
 
   const isEphemeral = data.ephemeral;
 
-  // The spine is the always-on, collapsed form of the activity sidebar: live
-  // steps while a run is in flight, the last completed run's trace at rest.
-  // It yields the rail whenever a full panel is open so they never stack.
-  const spineSteps = useMemo<Step[]>(() => {
-    if (isActive) return steps;
-    for (let i = allMessages.length - 1; i >= 0; i--) {
-      const m = allMessages[i];
-      if (m.role === 'assistant' && m.steps.length > 0) return m.steps;
-    }
-    return [];
-  }, [isActive, steps, allMessages]);
+  // The conversation map. It yields the right edge whenever a full panel is
+  // open so they never stack.
 
   const showSpine =
     !panelOpen &&
@@ -640,7 +630,7 @@ function ConversationPage() {
         parent={data.parent ?? null}
         createdAt={data.createdAt}
         runState={pendingInterrupt ? 'waiting' : isActive ? 'running' : null}
-        spine={!showSpine ? 'none' : isActive ? 'open' : 'collapsed'}
+        spine={showSpine}
         panelOpen={panelOpen}
         onRename={handleRename}
       />
@@ -688,7 +678,6 @@ function ConversationPage() {
         onOpenArtifact={handleOpenArtifact}
         openArtifactId={artifactPanelOpen ? selectedArtifactId : null}
         hasSpine={showSpine}
-        spineCollapsed={!isActive}
         panelOpen={panelOpen}
         queuedMessages={queuedMessages}
         onUnqueue={canQueue ? handleUnqueue : undefined}
@@ -697,12 +686,7 @@ function ConversationPage() {
       {showSpine && (
         <ThreadSpine
           messages={messages}
-          steps={spineSteps}
-          workers={isActive ? workers : []}
-          artifactCount={totalArtifactCount}
           isLive={isActive}
-          budget={liveBudget}
-          onExpand={() => handleShowSteps(spineSteps)}
           onOpenBrowser={browserAvailable ? handleOpenBrowser : undefined}
           onJump={jumpToMessage}
         />
@@ -738,7 +722,6 @@ function ConversationPage() {
         {...stylex.props(
           conv.footer,
           showSpine && conv.footerWithSpine,
-          showSpine && !isActive && conv.footerWithSpineCollapsed,
           panelOpen && conv.footerWithPanel,
         )}
       >

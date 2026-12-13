@@ -18,8 +18,8 @@ interface Props {
   parent?: {id: string; title?: string | null} | null;
   createdAt: string;
   runState: RunState;
-  /** Mirrors the footer: how much of the right edge the run spine takes. */
-  spine: 'none' | 'open' | 'collapsed';
+  /** Mirrors the footer: the conversation map holds the right edge. */
+  spine: boolean;
   /** The steps panel is open: the bar makes room for it, as the thread does. */
   panelOpen?: boolean;
   /** Saves a new title. Without it the title is plain text. */
@@ -49,8 +49,7 @@ export function ConversationHeader({
     <header
       {...stylex.props(
         styles.bar,
-        spine === 'open' && styles.withSpine,
-        spine === 'collapsed' && styles.withSpineCollapsed,
+        spine && styles.withSpine,
         panelOpen && styles.withPanel,
       )}
     >
@@ -207,13 +206,6 @@ const styles = stylex.create({
   withSpine: {
     paddingInlineEnd: {
       default: `calc(${layout.spineW} + ${space.s5})`,
-      '@media (max-width: 1100px)': space.s5,
-      '@media (max-width: 768px)': 14,
-    },
-  },
-  withSpineCollapsed: {
-    paddingInlineEnd: {
-      default: `calc(${layout.spineCollapsedW} + ${space.s5})`,
       '@media (max-width: 1100px)': space.s5,
       '@media (max-width: 768px)': 14,
     },

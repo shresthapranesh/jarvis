@@ -40,18 +40,6 @@ export const conv = stylex.create({
       '@media (max-width: 860px)': 12,
     },
   },
-  /**
-   * A settled rail is 36px wide, so the footer reserves that instead — the
-   * mirror of `scrollerWithSpineCollapsed` in MessageThread, breakpoints
-   * included. Applied after `footerWithSpine` so it wins.
-   */
-  footerWithSpineCollapsed: {
-    paddingInlineEnd: {
-      default: `calc(${layout.spineCollapsedW} + ${space.s5})`,
-      '@media (max-width: 1100px)': space.s5,
-      '@media (max-width: 860px)': 12,
-    },
-  },
   /** The steps panel's width on a wide screen — see `scrollerWithPanel` in MessageThread. */
   footerWithPanel: {
     paddingInlineEnd: {
