@@ -180,12 +180,9 @@ export const layout = stylex.defineVars({
   leftW: '264px',
   leftCollapsedW: '52px',
   rightW: '312px',
-  spineW: '208px',
-  // The rail at rest: room for the hairline, its 11px marks and the expand
-  // hint, and no more. Read by the rail itself *and* by the padding the
-  // thread, header and composer reserve for it, which is the only reason it
-  // is a token.
-  spineCollapsedW: '36px',
+  // The conversation map's tick strip. Read by the rail itself *and* by the
+  // padding the thread, header and composer reserve for it.
+  spineW: '36px',
   // Every page's title and content start this far from the rail and the top,
   // whether the page scrolls as a document or pins a toolbar header. Phones
   // override both with literals in their own media conditions.

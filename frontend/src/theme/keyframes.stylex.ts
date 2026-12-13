@@ -130,12 +130,8 @@ const wfPulse = stylex.keyframes({
 });
 
 const spinePing = stylex.keyframes({
-  '0%, 100%': {
-    boxShadow: `0 0 0 3px ${colors.bg}, 0 0 0 4px rgba(${channels.signalLive}, 0.35)`,
-  },
-  '50%': {
-    boxShadow: `0 0 0 3px ${colors.bg}, 0 0 0 8px rgba(${channels.signalLive}, 0)`,
-  },
+  '0%, 100%': {opacity: 1},
+  '50%': {opacity: 0.3},
 });
 
 const glowSweep = stylex.keyframes({
