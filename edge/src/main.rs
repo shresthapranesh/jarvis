@@ -275,6 +275,18 @@ async fn serve() {
         agent::recover(&pool, &config.artifacts_dir).await;
         return;
     }
+    // jarvis's Python is optional: found once, here, so no turn waits on
+    // the probe. The prompt and code automations go by it.
+    let python = config::python();
+    if python.usable {
+        let playwright = if python.playwright { "with Playwright" } else { "no Playwright" };
+        tracing::info!("python: {} ({playwright})", python.path.display());
+    } else {
+        tracing::info!(
+            "no Python ({} doesn't run): the agent works without it; code automations need it (JARVIS_PYTHON or python3)",
+            python.path.display()
+        );
+    }
     let http = reqwest::Client::new();
     let runs: Arc<runs::Registry> = Default::default();
     let scheduler = schedule::Scheduler::new(pool.clone(), runs.clone(), tz);

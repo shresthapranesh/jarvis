@@ -19,8 +19,8 @@ pub struct Config {
     pub static_dir: Option<PathBuf>,
     /// The jarvis checkout: on the agent's commands' `PYTHONPATH`.
     pub app_dir: PathBuf,
-    /// jarvis's interpreter (`python()`): `python` in the agent's commands,
-    /// and what code automations run on.
+    /// Where jarvis's interpreter would be (`python_path`): its venv goes on
+    /// the agent's commands' `PATH`. Whether it runs is `python()`'s.
     pub python: PathBuf,
     /// `WORK_DIR`, as given: the browser's default profile is under it.
     pub work_dir: PathBuf,
@@ -50,7 +50,7 @@ impl Config {
             artifacts_dir,
             checkpoints_db,
             static_dir,
-            python: python_in(&app_dir),
+            python: python_path(&app_dir),
             work_dir: work_dir()?,
             app_dir: resolve(app_dir),
         })
@@ -150,21 +150,85 @@ fn work_dir() -> Result<PathBuf, String> {
     }
 }
 
+/// jarvis's Python — optional. Where it is, whether it runs and whether it
+/// has Playwright, found once per process: what the prompt says, what code
+/// automations run on (`agent/automation.rs`), whether `tools/browser.py`'s
+/// lines are offered. The server, chats, sub-agents, workflows, board tasks
+/// and the other automations need none of it.
+#[derive(Debug)]
+pub struct Python {
+    /// `python_path`: the interpreter tried.
+    pub path: PathBuf,
+    /// It ran (`<path> -c …` exited 0 within 10 s).
+    pub usable: bool,
+    /// It finds `playwright` (`tools/browser.py`'s `page()`).
+    pub playwright: bool,
+}
+
+/// jarvis's Python, probed on the first call and cached: one short-lived
+/// process. The server asks at start (`main.rs`), so a turn never waits on it.
+pub fn python() -> &'static Python {
+    static FOUND: std::sync::OnceLock<Python> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| probe(python_path(&app_dir())))
+}
+
+/// The interpreter jarvis's Python would be: `JARVIS_PYTHON` (or the older
+/// `JARVIS_KERNEL_PYTHON`) when set — even one that isn't there, so it can
+/// switch Python off — else the checkout's `.venv`, else `python3` on the
+/// `PATH` (`python3` as such when there is none).
+pub fn python_path(app_dir: &Path) -> PathBuf {
+    if let Some(set) = env_path("JARVIS_PYTHON").or_else(|| env_path("JARVIS_KERNEL_PYTHON")) {
+        return set;
+    }
+    let venv = app_dir.join(".venv").join("bin").join("python");
+    if venv.is_file() {
+        return venv;
+    }
+    on_path("python3").unwrap_or_else(|| PathBuf::from("python3"))
+}
+
+/// `name` in a directory of `$PATH`, as `command -v` finds it.
+fn on_path(name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+/// Ask `path` whether it runs and whether it has Playwright, in one process.
+fn probe(path: PathBuf) -> Python {
+    const PROBE: &str = "import importlib.util as u; print(int(u.find_spec('playwright') is not None))";
+    let found = std::process::Command::new(&path)
+        .args(["-c", PROBE])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()
+        .and_then(|mut child| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) if status.success() => break,
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(10))
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return None;
+                    }
+                }
+            }
+            let mut out = String::new();
+            std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+            Some(out.trim() == "1")
+        });
+    Python { path, usable: found.is_some(), playwright: found == Some(true) }
+}
+
 /// The jarvis checkout: `JARVIS_APP_DIR`, else the working directory.
-/// The interpreter jarvis's Python runs on — `python` in the agent's `run`
-/// commands, and code automations (`sys.executable` in Python):
-/// `JARVIS_PYTHON` (or the older `JARVIS_KERNEL_PYTHON`), else the checkout's
-/// `.venv`, else `python3` on the PATH.
-pub fn python() -> PathBuf {
-    python_in(&app_dir())
-}
-
-fn python_in(app_dir: &Path) -> PathBuf {
-    env_path("JARVIS_PYTHON").or_else(|| env_path("JARVIS_KERNEL_PYTHON")).unwrap_or_else(|| {
-        Some(app_dir.join(".venv").join("bin").join("python")).filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("python3"))
-    })
-}
-
 pub fn app_dir() -> PathBuf {
     env_path("JARVIS_APP_DIR").unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
 }

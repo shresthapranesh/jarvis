@@ -288,17 +288,28 @@ pub async fn finish(pool: &SqlitePool, run: &Run, spec: &Spec, end: End) -> &'st
 
 // ── code and webhook runs ───────────────────────────────────────────────────
 
+/// What a code run says when there is no Python to run it on.
+pub const NO_PYTHON: &str = "code automations need Python: set JARVIS_PYTHON or install python3";
+
 /// `_execute_code_type`: the script on jarvis's interpreter, stdout and
 /// stderr as one stream, each line a token as it comes. 60 s, then killed;
 /// a stop terminates it (killed 2 s later). The exit code isn't looked at.
-pub async fn run_code(spec: &Spec, run: &Arc<Run>) -> End {
+/// Its environment is a `run` command's, unscoped (`Shell::script_env`):
+/// `import jarvis` and the `jarvis` command work in it. With no Python
+/// (`config::python`) it fails at once, saying so — creating one is allowed
+/// all the same, so a server given Python later runs it.
+pub async fn run_code(spec: &Spec, run: &Arc<Run>, shell: &crate::shell::Shell) -> End {
+    let python = crate::config::python();
+    if !python.usable {
+        return End::Failed(format!("{NO_PYTHON} ({} doesn't run)", python.path.display()));
+    }
     let file = std::env::temp_dir().join(format!("jarvis-automation-{}.py", new_id()));
-    let ended = code(spec, run, &file).await;
+    let ended = code(spec, run, &file, &python.path, shell.script_env()).await;
     let _ = std::fs::remove_file(&file);
     ended
 }
 
-async fn code(spec: &Spec, run: &Arc<Run>, file: &std::path::Path) -> End {
+async fn code(spec: &Spec, run: &Arc<Run>, file: &std::path::Path, python: &std::path::Path, env: Vec<(String, String)>) -> End {
     if let Err(e) = std::fs::write(file, &spec.code_text) {
         return End::Failed(e.to_string());
     }
@@ -306,9 +317,13 @@ async fn code(spec: &Spec, run: &Arc<Run>, file: &std::path::Path) -> End {
         Ok(p) => p,
         Err(e) => return End::Failed(e.to_string()),
     };
-    let mut cmd = tokio::process::Command::new(crate::config::python());
+    let mut cmd = tokio::process::Command::new(python);
     cmd.arg(file)
         .current_dir(crate::config::app_dir())
+        .envs(env)
+        // No run's scope: an automation is nobody's conversation.
+        .env_remove("JARVIS_CONVERSATION_ID")
+        .env_remove("JARVIS_PROJECT_ID")
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdin(Stdio::null())
         .kill_on_drop(true);

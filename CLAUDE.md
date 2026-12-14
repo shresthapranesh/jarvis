@@ -9,12 +9,13 @@ Deeper notes live next to the code and load when you work there:
 ## Architecture
 
 - **The server is Rust** (`edge/`, axum) — moved off Python so jarvis runs on old, low-RAM hardware. One process on :8000: GraphQL (queries/mutations over HTTP POST `/graphql`, live streams over `graphql-ws` subscriptions on the same path), REST only for what GraphQL can't carry (binary download, `/ws/browser`, log tailing, health), the agent loop, the scheduler, the bots, MCP, and the SPA. Frontend is React 19 + Relay.
-- **The agent works through `run`** — one stateless shell command per call in the conversation's workspace (`$WORK_DIR/workspaces/<id>/`, files are its state). Platform work and the web are the `jarvis` command (`edge/src/sdk/`: the server binary invoked as `jarvis`, linked onto the command's `PATH`), which goes through the server's GraphQL — `jarvis search` / `jarvis read` run in the server (`edge/src/research/`), and so does `jarvis browser goto|snapshot|click|type|screenshot …` (`edge/src/browser/act.rs`, the persistent logged-in browser by ref). **Python is what those commands import**: `from tools.browser import page` (Playwright on that browser, for long scripted flows), and thin wrappers that run the command — `import jarvis` (`tools/sdk.py`), `from tools.research import search, read, read_many`.
+- **The agent works through `run`** — one stateless shell command per call in the conversation's workspace (`$WORK_DIR/workspaces/<id>/`, files are its state). Platform work and the web are the `jarvis` command (`edge/src/sdk/`: the server binary invoked as `jarvis`, linked onto the command's `PATH`), which goes through the server's GraphQL — `jarvis search` / `jarvis read` run in the server (`edge/src/research/`), and so does `jarvis browser goto|snapshot|click|type|screenshot …` (`edge/src/browser/act.rs`, the persistent logged-in browser by ref).
+- **Python is optional** — an interpreter the agent may use for data work, nothing the server needs. The server, chats, sub-agents, workflows, board tasks, prompt/webhook/monitor automations, search/read and the browser all run with none on the box. jarvis's Python is found once at start (`config::python()`: `JARVIS_PYTHON`, else the checkout's `.venv`, else `python3` on `PATH`); the prompt's Python lines (`{{python}}…{{/python}}` in `system_prompt.md`, the sub-agent prompt, `run`'s description, the Playwright lines) are there only when it runs. When present it has numpy/pandas/yfinance and Playwright (`pyproject.toml`), `tools/` (`import jarvis` / `tools.research` — stdlib wrappers that run the command; `from tools.browser import page`), and runs code automations — which, with no Python, fail saying so.
 - **Long-running work goes through a durable SQLite job queue**, never a bare spawned task: a trigger writes the `jobs` row, the agent loop (`edge/src/agent/queue.rs`) claims it. `job.id == task_id` is the single cancellation key.
 
 ```
 edge/            the server and CLI (Rust) — see edge/README.md
-tools/           sdk.py (`import jarvis`) and research.py — wrappers over the `jarvis` command; browser.py (`page()`)
+tools/           optional Python: sdk.py (`import jarvis`), research.py — wrappers over the `jarvis` command; browser.py (`page()`)
 frontend/        React + TanStack Router + Relay + StyleX + Vite
 tests/           pytest; tests/test_edge_*.py drive the binary against Python's recorded answers
 ```
@@ -26,7 +27,7 @@ cd edge && JARVIS_APP_DIR=.. cargo run       # the server on :8000
 edge/target/debug/jarvis-edge run|config|model|mcp …   # the CLI
 cd edge && cargo test                        # unit tests + integration tests (edge/tests/*.rs — new server tests go here)
 
-uv add <package>                             # Python dependency (pyproject.toml + uv.lock) — for the agent's scripts
+uv add <package>                             # Python dependency (pyproject.toml + uv.lock) — for the agent's optional Python
 uv run pytest                                # tests; `-m llm` for real-model tests (need GOOGLE_API_KEY)
 uvx pyrefly check --summarize-errors         # Python type check (no linter configured)
 
@@ -63,6 +64,7 @@ Tests run against a throwaway `WORK_DIR`, never `~/.jarvis`. `tests/test_edge_*.
 
 **Agent tools**
 - The main agent is code-first: only loop-coupled tools are bound (`run`, `write_artifact`, `write_todos`/`set_todo_status`, `run_agents`/`check_agents`, `run_workflow`, `remember`, `ask_user` in web chats, `complete_task`/`block_task` on board runs; schemas in `edge/src/agent/tools.json`). Everything else goes in the `jarvis` command (`edge/src/sdk/`). See `tools/CLAUDE.md`.
+- Nothing the server does may need Python. Prompt text that assumes it goes in a `{{python}}…{{/python}}` piece (`prompt::with_python`, keyed on `config::python()`), with a shell way in `{{no-python}}` where one is needed.
 - The `jarvis` command goes through GraphQL (reads too), never the database, so server-side side effects fire; it applies the tool policy itself.
 
 **Frontend**

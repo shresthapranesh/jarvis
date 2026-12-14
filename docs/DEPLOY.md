@@ -1,7 +1,7 @@
 # Deploying jarvis (Docker)
 
-jarvis runs an autonomous agent that **executes arbitrary shell commands and
-Python** (`run`), with file I/O and your API tokens. The security model is
+jarvis runs an autonomous agent that **executes arbitrary shell commands**
+(and Python, in the full image) (`run`), with file I/O and your API tokens. The security model is
 **deployment isolation**: the container is the boundary. Run it where a full
 compromise is survivable.
 
@@ -21,11 +21,27 @@ compromise is survivable.
   it on a public interface without adding auth (or a trusted authenticating
   reverse proxy) in front.
 
+## Two images
+
+One `Dockerfile`, two targets:
+
+| target | what's in it | for |
+|---|---|---|
+| `slim` | the server binary, the built UI, `curl`, `jq`, `ca-certificates` on `debian:bookworm-slim` — **no Python** | chat, sub-agents, workflows, board tasks, prompt/monitor/webhook automations, `jarvis search`/`read`/`browser`. The agent works with the shell; its prompt says there is no Python. **Code automations fail** with "code automations need Python: set JARVIS_PYTHON or install python3" (they can still be created). |
+| `full` (default) | the same on the uv Python 3.13 image + jarvis's `.venv` (numpy, pandas, yfinance, Playwright) and `tools/`, + Playwright's Chromium unless `INSTALL_BROWSERS=false` | everything, including the agent's data work in Python and code automations |
+
+```bash
+docker build --target slim -t jarvis:slim .
+docker build --target full -t jarvis:full .                                   # or just `docker build .`
+docker build --target full --build-arg INSTALL_BROWSERS=false -t jarvis:full .  # no Playwright/Chromium
+```
+
 ## Quick start
 
 ```bash
 cp .env.example .env          # fill in GOOGLE_API_KEY (default model) + any others
-docker compose up -d --build
+docker compose up -d --build                     # full
+JARVIS_TARGET=slim docker compose up -d --build  # slim (or JARVIS_TARGET=slim in .env)
 # open http://127.0.0.1:8000
 docker compose logs -f jarvis
 ```
@@ -36,14 +52,14 @@ Data (SQLite DBs, artifacts, documents, model cache) persists in the
 ## Without compose
 
 ```bash
-docker build -t jarvis:latest .
+docker build --target full -t jarvis:full .      # or --target slim -t jarvis:slim
 docker run -d --name jarvis \
   -p 127.0.0.1:8000:8000 \
   --env-file .env \
   -v jarvis-data:/data \
   --cap-drop ALL --security-opt no-new-privileges:true \
   --memory 4g --cpus 2 \
-  jarvis:latest
+  jarvis:full
 ```
 
 ## Post-boot configuration
@@ -79,10 +95,19 @@ that's where egress is actually enforceable, not inside the agent's commands.
 
 ## Image notes & caveats
 
-- **Browser tools:** Chromium is installed unless you build with
-  `--build-arg INSTALL_BROWSERS=false`. Under `cap_drop: ALL`, Chromium's
-  sandbox is unavailable, so browser-use/Playwright must launch with
-  `--no-sandbox` (or relax seccomp). Disable browsers if you don't need them —
-  it removes ~500MB.
-- The build needs network (uv + pnpm + Playwright downloads). First build is
-  slow; layers cache afterward.
+- **Browser:** the server drives a Chromium over CDP (`jarvis browser`,
+  `jarvis read --browser`, the live view) but launches one only where there is
+  a display — a container has none. Point `browser.cdp_url`
+  (`JARVIS_BROWSER_CDP_URL`) at a browser running elsewhere (a headed Chromium
+  started with `--remote-debugging-port`, reachable from the container); this
+  works from either image. The full image's Playwright Chromium
+  (`INSTALL_BROWSERS=true`, ~500MB) is not launched by the server; under
+  `cap_drop: ALL` its sandbox is unavailable anyway (`--no-sandbox` or relaxed
+  seccomp). Build with `INSTALL_BROWSERS=false` if you don't need it.
+- **Python:** jarvis's Python is optional (`JARVIS_PYTHON`, else
+  `/app/.venv`, else `python3`); the server logs at start which it found. In
+  the slim image there is none; installing one later (and setting
+  `JARVIS_PYTHON`) needs a restart — it is looked up once.
+- Healthchecks use `curl` (both images have it).
+- The build needs network (pnpm + cargo; uv + Playwright for `full`). First
+  build is slow; layers cache afterward.

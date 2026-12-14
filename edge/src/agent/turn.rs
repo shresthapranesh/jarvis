@@ -589,7 +589,7 @@ impl<'a> Turn<'a> {
             // nothing: its prompt, its project's instructions — the parent
             // works under them and can't be relied on to repeat them — and
             // the date.
-            prompt::for_subagent(self.pool(), workers::SUBAGENT_PROMPT, self.project_id.as_deref()).await
+            prompt::for_subagent(self.pool(), workers::subagent_prompt(), self.project_id.as_deref()).await
         } else {
             let retrieved = match &self.retrieved {
                 Some((id, parts)) if *id == message_id => Ok(parts.clone()),

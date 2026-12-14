@@ -5,14 +5,14 @@ streams, the agent loop that runs every chat turn, automation, board task and
 workflow, the scheduler, the Telegram and Discord bots, MCP, the live browser
 view and the REST routes — and the `jarvis` command the agent's `run`
 commands call for platform work (`src/sdk/`, this binary under that name).
-Python is only what those commands import — the web and the browser, and
-`import jarvis`, a thin wrapper over the command.
+Python is optional — an interpreter the agent may use for data work, and
+what code automations run on; nothing else needs it ("Python" below).
 
 ```
 browser / `jarvis` / bots ──▶ jarvis-edge :8000 ──▶ SQLite (database.db)
                                 │
                                 ├──▶ model providers, MCP servers, the browser (CDP)
-                                └──▶ the agent's `run` commands (sh, python)
+                                └──▶ the agent's `run` commands (sh, `jarvis`; python if there is one)
 ```
 
 It began as an edge in front of the Python server, taking over one operation
@@ -32,8 +32,8 @@ cd edge && JARVIS_APP_DIR=.. cargo run
 | `JARVIS_EDGE_LOG` | `info` | `error`…`trace` |
 | `DATABASE_URL` / `WORK_DIR` | `$WORK_DIR/database.db`, `WORK_DIR` `~/.jarvis` | the database file — a `run` command is given it absolute |
 | `ARTIFACTS_DIR` | `$WORK_DIR/artifacts` | artifact files |
-| `JARVIS_APP_DIR` | the current directory | the jarvis checkout: what the agent's Python imports (`tools/`, `.venv`), and `static/dist`, the SPA served here |
-| `JARVIS_PYTHON` (or `JARVIS_KERNEL_PYTHON`) | `$JARVIS_APP_DIR/.venv/bin/python`, else `python3` | `python` in the agent's commands, and what code automations run on |
+| `JARVIS_APP_DIR` | the current directory | the jarvis checkout: what the agent's Python imports (`tools/`, `.venv`) when there is one, and `static/dist`, the SPA served here |
+| `JARVIS_PYTHON` (or `JARVIS_KERNEL_PYTHON`) | `$JARVIS_APP_DIR/.venv/bin/python`, else `python3` on `PATH` | jarvis's Python (optional): `python` in the agent's commands, what code automations run on. Set to a path that isn't there to run without it |
 | `JARVIS_RUN_JOBS` | on | `0` queues runs without running them — for tests that look at what a write queued |
 
 The built-in model list (`src/builtin_models.json`) and the system prompt
@@ -199,14 +199,14 @@ between calls — state lives in files. It replaced the per-conversation
   `JARVIS_API_URL` (this server unless already set), `JARVIS_OUT`
   (`<workspace>/out`, made), `WORK_DIR` / `DATABASE_URL` / `ARTIFACTS_DIR`
   made absolute (`Config::command_env` — the command doesn't run where the
-  server started), `PYTHONPATH` = the checkout and its `tools/` (so
-  `from tools.browser import page`, `from tools.research import …` and
-  `import jarvis`, `tools/jarvis.py`),
+  server started), `PYTHONPATH` = the checkout and its `tools/` when it has
+  one (so `from tools.browser import page`, `from tools.research import …`
+  and `import jarvis`, `tools/jarvis.py`),
   `PYTHONUNBUFFERED=1`, `MPLBACKEND=Agg`, and on `PATH` first
   `$WORK_DIR/bin` (the `jarvis` link, `link_cli`), then the venv's `bin` when
-  the interpreter (`JARVIS_PYTHON`, else the older
-  `JARVIS_KERNEL_PYTHON`, else `$JARVIS_APP_DIR/.venv/bin/python`, else
-  `python3`) is a venv's.
+  the interpreter (`config::python_path`) is a venv's. Each only if it
+  exists: with no Python a command is a plain shell command, `jarvis` first
+  on its `PATH` (`Shell::script_env`, which code automations get too).
 - **Output** (`output.rs`): ANSI colours stripped, past 30,000 characters
   its head and tail around a note of how many were cut (held as the first
   and last 256 KB as it streams), `[exit code N]` / `[killed by signal N]`
@@ -304,9 +304,13 @@ Every chat turn, automation run, board task and workflow run.
   Steps are announced but not written as rows, no plan reset, no throughput,
   the automation budget. The prompt's id is derived from the run, so a
   re-claimed run replaces it (Python gives it a fresh one). Code runs are
-  the script on jarvis's interpreter (`JARVIS_PYTHON`, else the
-  checkout's `.venv`) with output streamed by line, 60 s then killed, a stop
-  terminating it; webhook runs are one request, 30 s, no redirects.
+  the script on jarvis's Python (`config::python()`) in a `run` command's
+  environment, unscoped (`import jarvis` and the `jarvis` command work),
+  with output streamed by line, 60 s then killed, a stop terminating it;
+  with no Python the run fails at once: "code automations need Python: set
+  JARVIS_PYTHON or install python3 (<path> doesn't run)". Creating or
+  updating one is not refused — the server it runs on may have Python by
+  then, and the error says what to do; webhook runs are one request, 30 s, no redirects.
 - **Board tasks** (`board.rs`) port `board_task_job_handler` and
   `tools/board.py` around the same turn, with `complete_task`/`block_task`
   bound (`tools::bound_for(…, board)`): the claim re-asserted and a waiting
@@ -756,12 +760,33 @@ boundary.
   `tests/support/devtools.rs`) and the outline on a recorded tree
   (`tests/fixtures/ax_form.json`).
 
-## What stays in Python
+## Python (optional)
 
-What the agent's `run` commands import: `tools/browser.py` (`page()`,
-Playwright's sync API on the persistent browser — the escape hatch for long
-scripted flows; `jarvis browser` is the main way), and two wrappers over the `jarvis` command: `import
-jarvis` (`tools/sdk.py`, through `tools/jarvis.py`) — `jarvis.<function>(…)`
-runs `jarvis call` and returns its parsed JSON, a wrong call raising
-`TypeError`, a failure `JarvisError` — and `tools/research.py` (`search`,
-`read`, `read_many` → `jarvis call search|read|read_many`).
+Nothing in the server needs Python. jarvis's Python is found once, at
+start (`config::python()`): `JARVIS_PYTHON` (or `JARVIS_KERNEL_PYTHON`) when
+set — a path that isn't there switches it off — else
+`$JARVIS_APP_DIR/.venv/bin/python`, else `python3` on `PATH`; probed with
+one `-c` (does it run, does it find `playwright`), logged on one line, cached.
+
+- **The prompt** follows it: `system_prompt.md`'s `{{python}}…{{/python}}`
+  pieces (`import jarvis`, `tools.research`, pandas/numpy/yfinance, `python
+  fetch.py`) are kept and its `{{no-python}}…{{/no-python}}` ones (no
+  Python: shell scripts, `awk`, `jq`, `date`) dropped, or the other way
+  round — rendered once (`prompt::system_prompt`), so it stays the cached
+  prefix. So do the sub-agent prompt (`workers::subagent_prompt`), `run`'s
+  description (`agent/tools.rs`) and the browser segment's Playwright lines.
+- **Code automations** need it (above); every other automation type, chat,
+  sub-agent, workflow, board task, `jarvis search|read|browser` doesn't.
+- **What it imports** (`tools/`, standard library but for Playwright):
+  `import jarvis` (`tools/sdk.py`, through `tools/jarvis.py`) —
+  `jarvis.<function>(…)` runs `jarvis call` and returns its parsed JSON, a
+  wrong call raising `TypeError`, a failure `JarvisError`;
+  `tools/research.py` (`search`, `read`, `read_many` → `jarvis call
+  search|read|read_many`); `tools/browser.py` (`page()`, Playwright's sync
+  API on the persistent browser — the escape hatch for long scripted flows;
+  `jarvis browser` is the main way). `pyproject.toml` adds numpy, pandas,
+  yfinance, and Playwright as the `browser` group.
+- Tested in `tests/python.rs`: a server with `JARVIS_PYTHON` pointing nowhere
+  and no Python on `PATH` (a chat's `run`, `jarvis` on `PATH`, a prompt with
+  no Python lines, a code automation's error) and one with it (the lines,
+  `import jarvis` in a code automation).

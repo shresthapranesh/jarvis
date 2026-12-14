@@ -17,9 +17,11 @@
 //!   model reads images.
 //! - Its environment: the server's, with `JARVIS_CONVERSATION_ID`,
 //!   `JARVIS_PROJECT_ID` (the `jarvis` commands' scope), `JARVIS_API_URL`,
-//!   `JARVIS_OUT`, the checkout on `PYTHONPATH` (`import jarvis`,
-//!   `tools.research`), and on `PATH` first the `jarvis` command
-//!   (`link_cli`), then jarvis's venv, so `python` is jarvis's interpreter.
+//!   `JARVIS_OUT`, the checkout on `PYTHONPATH` when it has `tools/`
+//!   (`import jarvis`, `tools.research`), and on `PATH` first the `jarvis`
+//!   command (`link_cli`), then jarvis's venv when there is one, so `python`
+//!   is jarvis's interpreter. Nothing here needs Python: with none, a
+//!   command is a shell command and `jarvis` is still first on `PATH`.
 
 mod output;
 pub mod workspace;
@@ -51,7 +53,8 @@ const OUT: &str = "out";
 /// How commands are started.
 #[derive(Clone, Debug, Default)]
 pub struct Launch {
-    /// jarvis's interpreter (`config::python()`): its venv goes first on `PATH`.
+    /// jarvis's interpreter (`config::python_path`): its venv, if it is in
+    /// one, goes on `PATH` after the `jarvis` command.
     pub python: PathBuf,
     /// The jarvis checkout, on `PYTHONPATH`.
     pub app_dir: PathBuf,
@@ -164,6 +167,22 @@ impl Shell {
 
     /// The command's environment.
     fn env(&self, cmd: &Command<'_>, out_dir: &Path) -> Vec<(String, String)> {
+        let mut env = self.script_env();
+        env.push(("JARVIS_OUT".into(), out_dir.display().to_string()));
+        if let Some(c) = cmd.conversation_id.filter(|c| !c.is_empty()) {
+            env.push(("JARVIS_CONVERSATION_ID".into(), c.into()));
+        }
+        if let Some(p) = cmd.project_id.filter(|p| !p.is_empty()) {
+            env.push(("JARVIS_PROJECT_ID".into(), p.into()));
+        }
+        env
+    }
+
+    /// What every command and code automation gets, unscoped: the launch's
+    /// variables (`JARVIS_API_URL`, the absolute paths), `PYTHONPATH` for
+    /// `import jarvis` when the checkout has `tools/`, the `jarvis` command
+    /// and jarvis's venv (each only if there is one) first on `PATH`.
+    pub fn script_env(&self) -> Vec<(String, String)> {
         let mut env = self.launch.env.clone();
         let joined = |first: &str, var: &str| match std::env::var(var) {
             Ok(rest) if !rest.is_empty() => format!("{first}:{rest}"),
@@ -171,7 +190,9 @@ impl Shell {
         };
         // `from tools.research import …`, and `import jarvis` (`tools/jarvis.py`).
         let tools = self.launch.app_dir.join("tools");
-        env.push(("PYTHONPATH".into(), joined(&format!("{}:{}", self.launch.app_dir.display(), tools.display()), "PYTHONPATH")));
+        if tools.is_dir() {
+            env.push(("PYTHONPATH".into(), joined(&format!("{}:{}", self.launch.app_dir.display(), tools.display()), "PYTHONPATH")));
+        }
         let venv = venv(&self.launch.python);
         let first: Vec<String> =
             self.launch.bin.iter().chain(venv.as_ref().map(|v| v.join("bin")).as_ref()).map(|d| d.display().to_string()).collect();
@@ -181,17 +202,10 @@ impl Shell {
         if let Some(venv) = venv {
             env.push(("VIRTUAL_ENV".into(), venv.display().to_string()));
         }
-        env.push(("JARVIS_OUT".into(), out_dir.display().to_string()));
         // Output as it comes, so stdout and stderr interleave as they happened.
         env.push(("PYTHONUNBUFFERED".into(), "1".into()));
         // A plot is a file: no window to open.
         env.push(("MPLBACKEND".into(), "Agg".into()));
-        if let Some(c) = cmd.conversation_id.filter(|c| !c.is_empty()) {
-            env.push(("JARVIS_CONVERSATION_ID".into(), c.into()));
-        }
-        if let Some(p) = cmd.project_id.filter(|p| !p.is_empty()) {
-            env.push(("JARVIS_PROJECT_ID".into(), p.into()));
-        }
         env
     }
 
@@ -362,7 +376,16 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    /// The checkout, which has `tools/`.
+    fn checkout() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    }
+
     async fn shell() -> (Arc<Shell>, PathBuf) {
+        shell_in(checkout(), "python3".into()).await
+    }
+
+    async fn shell_in(app_dir: PathBuf, python: PathBuf) -> (Arc<Shell>, PathBuf) {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::query("CREATE TABLE approvals (id VARCHAR PRIMARY KEY, source VARCHAR, status VARCHAR, parent_id VARCHAR)")
             .execute(&pool)
@@ -370,8 +393,8 @@ mod tests {
             .unwrap();
         let root = std::env::temp_dir().join(format!("jarvis-shell-test-{}", uuid::Uuid::new_v4()));
         let launch = Launch {
-            python: "python3".into(),
-            app_dir: "/app".into(),
+            python,
+            app_dir,
             bin: Some(root.join("bin")),
             env: vec![("JARVIS_API_URL".into(), "http://127.0.0.1:1/graphql".into())],
         };
@@ -416,10 +439,25 @@ mod tests {
         assert_eq!(parts[0], "unset");
         assert_eq!(parts[1], "http://127.0.0.1:1/graphql");
         assert_eq!(parts[2], ws.join("out").display().to_string());
-        assert!(parts[3].starts_with("/app:/app/tools"), "{}", parts[3]);
+        let app = checkout();
+        assert!(parts[3].starts_with(&format!("{}:{}/tools", app.display(), app.display())), "{}", parts[3]);
         let scoped = Command { project_id: Some("p1"), conversation_id: None, ..cmd(script, &ws, 10) };
         let out = shell.run(&scoped).await.unwrap().text();
         assert!(out.starts_with("|p1|"), "{out}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn without_python_only_what_exists_is_added() {
+        // No `tools/` in the app, an interpreter that isn't there.
+        let (shell, root) = shell_in("/nonexistent/app".into(), "/nonexistent/venv/bin/python".into()).await;
+        let env = shell.script_env();
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert!(get("PYTHONPATH").is_none(), "{env:?}");
+        assert!(get("VIRTUAL_ENV").is_none(), "{env:?}");
+        let path = get("PATH").unwrap();
+        assert!(path.starts_with(&format!("{}:", root.join("bin").display())), "{path}");
+        assert!(!path.contains("/nonexistent"), "{path}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -1,5 +1,10 @@
 # jarvis — whole-app container.
 #
+# Two images (see the Dockerfile): `full` (default — the server + Python with
+# numpy/pandas/yfinance/Playwright) and `slim` (the server alone, no Python;
+# code automations fail with "code automations need Python"). Pick with
+# JARVIS_TARGET in the shell or .env: `JARVIS_TARGET=slim docker compose up -d --build`.
+#
 # The agent executes arbitrary shell commands (`run`), so the container is the
 # security boundary. The web/GraphQL surface has NO authentication, so the port
 # is published to 127.0.0.1 ONLY. Do not change it to 0.0.0.0 / a public bind
@@ -10,9 +15,10 @@ services:
   jarvis:
     build:
       context: .
+      target: ${JARVIS_TARGET:-full}
       args:
-        INSTALL_BROWSERS: "true"   # set "false" for a slimmer image (no browser tools)
-    image: jarvis:latest
+        INSTALL_BROWSERS: "true"   # full only: "false" drops Playwright + Chromium (~500MB)
+    image: jarvis:${JARVIS_TARGET:-full}
     container_name: jarvis
     restart: unless-stopped
     stop_grace_period: 30s
@@ -49,11 +55,11 @@ services:
     # shm_size: "1gb"
 
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').getcode()==200 else 1)"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8000/health"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 40s
+      start_period: 20s
 
 volumes:
   jarvis-data:

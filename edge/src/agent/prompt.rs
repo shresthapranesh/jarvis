@@ -20,8 +20,41 @@ use super::retrieve::Recalled;
 use crate::llm::shape::Segment;
 
 /// The static system prompt: the agent's operating constraints, which is
-/// where its safety rests (no runtime judge). Compiled in.
+/// where its safety rests (no runtime judge). Compiled in; its
+/// `{{python}}…{{/python}}` and `{{no-python}}…{{/no-python}}` pieces are
+/// kept or dropped by whether jarvis's Python runs (`system_prompt`).
 const SYSTEM_PROMPT: &str = include_str!("../system_prompt.md");
+
+/// The system prompt for this server: rendered once, since whether there is
+/// Python is fixed per server — it stays the most stable part of the prompt.
+pub fn system_prompt() -> &'static str {
+    static RENDERED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RENDERED.get_or_init(|| with_python(SYSTEM_PROMPT, crate::config::python().usable).trim().to_string())
+}
+
+/// `text` with its `{{python}}…{{/python}}` pieces kept when `python`, its
+/// `{{no-python}}…{{/no-python}}` ones otherwise — the markers dropped either way.
+pub fn with_python(text: &str, python: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let next = [("{{python}}", "{{/python}}", python), ("{{no-python}}", "{{/no-python}}", !python)]
+            .into_iter()
+            .filter_map(|(open, close, keep)| rest.find(open).map(|at| (at, open, close, keep)))
+            .min_by_key(|(at, ..)| *at);
+        let Some((at, open, close, keep)) = next else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..at]);
+        let body = &rest[at + open.len()..];
+        let end = body.find(close).unwrap_or(body.len());
+        if keep {
+            out.push_str(&body[..end]);
+        }
+        rest = body.get(end + close.len()..).unwrap_or("");
+    }
+}
 
 /// Stability rank of a cacheable segment, lowest first (`_SEGMENT_STABILITY`).
 fn stability(name: &str) -> u32 {
@@ -65,7 +98,7 @@ pub async fn retrieved(
     }
     parts.extend(mcp_servers(mcp));
     if browser_live(pool, http).await {
-        parts.push(seg("browser", browser_segment().await, true));
+        parts.push(seg("browser", browser_segment(), true));
     }
     Ok(parts)
 }
@@ -78,7 +111,7 @@ pub async fn build(
     todos: &[Value],
     retrieved: &[Segment],
 ) -> Result<Context, Unbuilt> {
-    let system = SYSTEM_PROMPT.trim().to_string();
+    let system = system_prompt().to_string();
 
     // Retrieved, then project — the order Python concatenates them in
     // before sorting.
@@ -337,27 +370,11 @@ const PLAYWRIGHT: &str = "\nFor a long scripted flow, Playwright's sync API in a
 `with page() as tab:` (the first tab, attached over CDP). Never `chromium.launch()`: a fresh headless browser with no \
 profile is what gets blocked in the first place.";
 
-/// The browser segment: Playwright's lines only where Python has it.
-async fn browser_segment() -> String {
-    if playwright().await { format!("{BROWSER}{PLAYWRIGHT}") } else { BROWSER.to_string() }
-}
-
-/// Whether jarvis's Python imports Playwright — asked once per server: the
-/// segment is cached, so it shouldn't change under a conversation.
-async fn playwright() -> bool {
-    static FOUND: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
-    *FOUND
-        .get_or_init(|| async {
-            let check = tokio::process::Command::new(crate::config::python())
-                .args(["-c", "import importlib.util, sys; sys.exit(importlib.util.find_spec('playwright') is None)"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .status();
-            matches!(tokio::time::timeout(Duration::from_secs(10), check).await, Ok(Ok(s)) if s.success())
-        })
-        .await
+/// The browser segment: Playwright's lines only where jarvis's Python has
+/// it (`config::python`, asked once per server: the segment is cached, so it
+/// shouldn't change under a conversation).
+fn browser_segment() -> String {
+    if crate::config::python().playwright { format!("{BROWSER}{PLAYWRIGHT}") } else { BROWSER.to_string() }
 }
 
 /// `_BROWSER_PROBE_TTL`: a probe answers for a minute.
@@ -587,6 +604,22 @@ mod tests {
     }
 
     const TOPICS_FOR_TEST: [&str; 2] = ["profile", "work"];
+
+    #[test]
+    fn python_pieces_follow_whether_there_is_python() {
+        let text = "a {{python}}py{{/python}}{{no-python}}sh{{/no-python}} b\n{{python}}line\n{{/python}}c";
+        assert_eq!(with_python(text, true), "a py b\nline\nc");
+        assert_eq!(with_python(text, false), "a sh b\nc");
+        for python in [true, false] {
+            let prompt = with_python(SYSTEM_PROMPT, python);
+            assert!(!prompt.contains("{{") && !prompt.contains("}}"), "a marker left");
+            assert_eq!(prompt.contains("import jarvis"), python);
+            assert_eq!(prompt.contains("from tools.research"), python);
+            assert_eq!(prompt.contains("pandas"), python);
+            assert_eq!(prompt.contains("There is no Python on this machine"), !python);
+            assert!(prompt.contains("jarvis search") && prompt.contains("jarvis help"));
+        }
+    }
 
     #[test]
     fn trivial_matches_is_trivial_query() {

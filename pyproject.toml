@@ -1,16 +1,19 @@
 [project]
 name = "jarvis"
 version = "0.1.0"
-description = "What the jarvis agent's Python imports: the jarvis SDK, web and browser tools"
+description = "Optional: the Python the jarvis agent may use for data work (numpy, pandas, yfinance), Playwright scripts, and code automations. The server runs without it."
 readme = "README.md"
 requires-python = ">=3.13"
+# tools/ (`import jarvis`, tools.research, tools.browser) is standard library
+# only, but for Playwright in tools/browser.py — the `browser` group.
 dependencies = [
-    "httpx~=0.28",
     "numpy>=2.3",
     "pandas>=3.0",
-    "playwright~=1.58",
     "yfinance~=1.3",
 ]
+
+[tool.uv]
+default-groups = ["dev", "browser"]
 
 [tool.pyrefly]
 python-interpreter-path = ".venv/bin/python3"
@@ -20,9 +23,15 @@ project-includes = [
 ]
 
 [dependency-groups]
+# `from tools.browser import page` — Playwright on the persistent browser.
+# Installed by default; `uv sync --no-group browser` leaves it out.
+browser = [
+    "playwright~=1.58",
+]
 dev = [
     "botocore>=1.40",
     "graphql-core>=3.3.0",
+    "httpx~=0.28",
     "mcp>=1.20",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
