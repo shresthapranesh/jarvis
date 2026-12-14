@@ -25,8 +25,20 @@ use crate::llm::transcript::ToolCall;
 use crate::pyjson;
 
 static SCHEMAS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("tools.json")).expect("tools.json is a list of tool schemas")
+    let mut tools: Vec<Tool> = serde_json::from_str(include_str!("tools.json")).expect("tools.json is a list of tool schemas");
+    // `run`'s line on Python only where jarvis's Python runs (`config::python`).
+    if !crate::config::python().usable {
+        for tool in tools.iter_mut().filter(|t| t.name == "run") {
+            tool.description = without_python(&tool.description);
+        }
+    }
+    tools
 });
+
+/// `run`'s description with its Python line taken out.
+fn without_python(description: &str) -> String {
+    description.replace(" In `python`:\n`from tools.research import search, read`.", "")
+}
 
 fn schema(name: &str) -> Tool {
     SCHEMAS.iter().find(|t| t.name == name).cloned().unwrap_or_else(|| panic!("tools.json has no {name}"))
@@ -790,6 +802,15 @@ mod tests {
             Step::Gated(Native::Mcp { server: "gh".into(), tool: "issue".into(), args })
         );
         assert!(matches!(plan_one(call("issue", json!("x")), &tools, &policy), Step::Refused(_)));
+    }
+
+    #[test]
+    fn run_s_python_line_goes_without_python() {
+        let tools: Vec<Tool> = serde_json::from_str(include_str!("tools.json")).unwrap();
+        let run = &tools.iter().find(|t| t.name == "run").unwrap().description;
+        assert!(run.contains("from tools.research"));
+        let without = without_python(run);
+        assert!(!without.contains("python") && without.contains("`jarvis help`. PNG/JPEG files"), "{without}");
     }
 
     #[test]

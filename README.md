@@ -5,7 +5,7 @@ A multi-agent AI research assistant with a web UI. Submit queries and specialize
 ## Prerequisites
 
 - [Rust](https://rustup.rs) (the server)
-- [Python 3.13+](https://python.org) with [uv](https://docs.astral.sh/uv/getting-started/installation/) (the agent's notebooks)
+- Optional: [Python 3.13+](https://python.org) with [uv](https://docs.astral.sh/uv/getting-started/installation/) — for the agent's data work (pandas, numpy, yfinance), Playwright scripts, and code automations. Without it, everything else works: the agent uses the shell and the `jarvis` command, and the prompt says there is no Python
 - [Node.js](https://nodejs.org) with [pnpm](https://pnpm.io/installation) (to build the web UI)
 - At least one AI provider API key (see below)
 
@@ -16,7 +16,7 @@ A multi-agent AI research assistant with a web UI. Submit queries and specialize
 ```bash
 git clone <repo-url>
 cd jarvis
-uv sync
+uv sync                      # optional: jarvis's Python (.venv)
 (cd frontend && pnpm install && pnpm build)
 (cd edge && cargo build --release)
 ```
@@ -45,6 +45,8 @@ JARVIS_APP_DIR=. edge/target/release/jarvis-edge
 
 Open [http://localhost:8000](http://localhost:8000) in your browser.
 
+Or in Docker — `jarvis:slim` (no Python) or `jarvis:full`: see [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ---
 
 ## AI Providers
@@ -60,12 +62,12 @@ Open [http://localhost:8000](http://localhost:8000) in your browser.
 ## Features
 
 ### Chat
-Send messages in the web UI. Agents can search the web, run Python code, read files, and fetch financial data. Responses stream in real-time.
+Send messages in the web UI. Agents can search the web, read pages and PDFs, drive a real browser, run shell commands, and — when Python is installed — run Python (pandas, yfinance) for data work. Responses stream in real-time.
 
 ### Automations
 Schedule recurring tasks with a cron expression (e.g. `0 9 * * 1-5` for weekday mornings). Three input types:
 - **Prompt** — runs the agent on a fixed query
-- **Code** — executes a Python script
+- **Code** — executes a Python script (needs jarvis's Python; with none the run fails saying so)
 - **Webhook** — fires an HTTP request
 
 ### Workflows
@@ -94,6 +96,7 @@ All settings can be set via environment variables or a `.env` file:
 |----------|---------|-------------|
 | `WORK_DIR` | `~/.jarvis` | Directory for databases and memory files |
 | `DATABASE_URL` | `sqlite:///$WORK_DIR/database.db` | SQLite database path |
+| `JARVIS_PYTHON` | `.venv/bin/python`, else `python3` | jarvis's (optional) Python; a path that isn't there runs without it |
 
 ---
 
@@ -126,8 +129,4 @@ Add a function to the `jarvis` command (`edge/src/sdk/`), which the agent runs f
 
 ## Optional: Browser Automation
 
-Some agent tasks use Playwright for full browser automation. Install the Chromium browser once:
-
-```bash
-uv run playwright install chromium
-```
+The agent drives a real Chromium with `jarvis browser …` (in the server, over CDP — no Python). For long scripted flows it can also use Playwright from Python (`from tools.browser import page`), installed by `uv sync` (the `browser` group; `uv sync --no-group browser` leaves it out). It attaches to the same browser, so no Playwright-downloaded browser is needed.

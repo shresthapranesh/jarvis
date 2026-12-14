@@ -1,13 +1,12 @@
 # Moving jarvis to Rust — what's left
 
-The goal is everything in Rust. Only the `jarvis` SDK, the web and the
-browser tools (`tools/`) stay Python, imported by the scripts the agent runs
-with `run`. The Python server, its runtime and the notebook kernels are gone;
-the SDK needs nothing but the standard library, `httpx` and the browser
-libraries.
-
-Next: the SDK, web and browser into Rust, so Python becomes optional — the
-plan is `PYTHON_EXIT.md`.
+The goal is everything in Rust. It is: the server, the agent loop, the
+`jarvis` command (the SDK), the web and the browser are this binary, and
+Python is optional — an interpreter the agent may use for data work (numpy,
+pandas, yfinance, Playwright scripts) and what code automations run on. The
+Python server, its runtime and the notebook kernels are gone; what's left of
+Python (`tools/`) is standard-library wrappers over the `jarvis` command and
+`page()`. How it got there: `PYTHON_EXIT.md` (done).
 
 Sizes are relative: S ≈ a session, M ≈ a few, L ≈ many. Tick an item when
 it's on `main`.
@@ -23,6 +22,7 @@ it's on `main`.
 - [x] Agent loop: chat turns, retrieval, embeddings, summarizing (PR #81)
 - [x] Automations and board tasks run in the edge (PR #82)
 - [x] Board writes, conversation deletes, model change (PR #83)
+- [x] Python out of the agent's path (`PYTHON_EXIT.md`): the stateless `run` tool (1), the SDK as the `jarvis` command (2), `jarvis search`/`read` in Rust (3), `jarvis browser` (4), Python optional — detection, a prompt without it, code automations' error, slim and full Docker targets (5)
 
 ## A. Finish the agent loop — no turn hands over to Python
 
@@ -136,4 +136,5 @@ gone, before `server/` can be deleted.
 ## Not yet tried for real
 
 - [ ] Bots with real Telegram and Discord tokens
-- [ ] The Docker image built and run (`CMD ["jarvis-edge"]`)
+- [ ] The Docker images built and run (`--target slim` / `--target full`, `CMD ["jarvis-edge"]`) — not yet: no Docker daemon where phase 5 was done
+- [ ] A browser in the container: the server launches one only with a display, so a container needs `browser.cdp_url` pointed at one elsewhere; the full image's Playwright Chromium is unused by the server

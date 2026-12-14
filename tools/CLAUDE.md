@@ -1,11 +1,13 @@
 # tools/ — what the agent's Python imports: web, browser, and `import jarvis`
 
+Python is optional (`edge/CLAUDE.md`, "Python"): this directory is used only when jarvis's Python runs, and nothing in the server imports it. With no Python the agent has the shell and the `jarvis` command, and the prompt says so. `sdk.py`, `jarvis.py`, `research.py` and `browser.py` are standard library only, but for Playwright in `browser.py`'s `page()` (the `browser` dependency group in `pyproject.toml`, installed by default; `uv sync --no-group browser` leaves it out). The rest of `pyproject.toml` is what the agent may import for data work: numpy, pandas, yfinance.
+
 ## Bound vs the `jarvis` command
 Tool schemas are re-sent on every LLM call, so only tools coupled to the agent **loop** are bound — the server runs them (`edge/src/agent/tools.rs`, schemas in `tools.json`):
 
 | Tool | Why it stays bound |
 |---|---|
-| `run` | a shell command in the conversation's workspace (`edge/src/shell/`) — the door to Python and everything below |
+| `run` | a shell command in the conversation's workspace (`edge/src/shell/`) — the door to the shell, the `jarvis` command, and Python when there is one |
 | `write_todos` / `set_todo_status` | write the run's thread state |
 | `complete_task` / `block_task` | act on the current board run; bound only on board runs |
 | `run_agents` / `check_agents` / `run_workflow` | sub-agents (each a conversation of its own, re-usable by id) and workflows run on the server |
@@ -43,4 +45,4 @@ The server's (`edge/src/browser/`), attached to the same browser the agent's scr
 ## Package imports
 `tools/__init__.py` imports nothing — every script that reads the web imports `tools.research`, and a `run` call pays the import each time. Don't add a registry there.
 
-`jarvis.py` is the `import jarvis` shim: it replaces itself with `tools.sdk`, so `jarvis` and `tools.sdk` are one module. `sdk.py` holds no logic of its own — scope, policy and every function are the command's. There is no preload — pandas, numpy and yfinance are installed for the agent to import; the prompt's lines on what to import (`edge/src/system_prompt.md`) change with what's here.
+`jarvis.py` is the `import jarvis` shim: it replaces itself with `tools.sdk`, so `jarvis` and `tools.sdk` are one module. `sdk.py` holds no logic of its own — scope, policy and every function are the command's. There is no preload — pandas, numpy and yfinance are installed for the agent to import; the prompt's lines on what to import (`edge/src/system_prompt.md`, its `{{python}}` pieces) change with what's here. Keep these modules stdlib-only (HTTP is `urllib`): a dependency they need is one the slim image and a bare `python3` don't have.

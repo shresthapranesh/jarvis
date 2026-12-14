@@ -39,6 +39,8 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -106,20 +108,33 @@ def _conversation_id() -> str | None:
     return os.environ.get("JARVIS_CONVERSATION_ID") or None
 
 
+def _http(method: str, url: str, timeout: float, body: bytes | None = None,
+          headers: dict[str, str] | None = None) -> tuple[int, bytes]:
+    """One request, standard library only: its status and body. An HTTP
+    error status is returned, not raised; a connection failure raises
+    `OSError` (`urllib.error.URLError` is one)."""
+    req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+
+
 def _api(query: str, variables: dict, timeout: float = 30.0) -> dict:
     """POST to the server's GraphQL as the agent (`$JARVIS_API_URL`) and
     return `data`; a GraphQL error raises with the server's message."""
-    import httpx
-
     url = os.environ.get("JARVIS_API_URL") or "http://127.0.0.1:8000/graphql"
-    headers = {"X-Jarvis-Caller": "agent"}
+    headers = {"X-Jarvis-Caller": "agent", "Content-Type": "application/json"}
     if conversation := _conversation_id():
         headers["X-Jarvis-Conversation"] = conversation
-    resp = httpx.post(url, json={"query": query, "variables": variables}, headers=headers, timeout=timeout)
-    payload = resp.json()
+    body = json.dumps({"query": query, "variables": variables}).encode()
+    status, raw = _http("POST", url, timeout, body, headers)
+    payload = json.loads(raw)
     if payload.get("errors"):
         raise RuntimeError("GraphQL error: " + "; ".join(e.get("message", str(e)) for e in payload["errors"]))
-    resp.raise_for_status()
+    if status >= 400:
+        raise RuntimeError(f"GraphQL request failed: HTTP {status}")
     return payload.get("data") or {}
 
 
@@ -205,12 +220,10 @@ def _has_display() -> bool:
 # `cdp_url`, `profile_dir` and `executable` above: a change is made in both.
 
 def _endpoint_live(url: str) -> bool:
-    import httpx
-
     try:
-        r = httpx.get(f"{url.rstrip('/')}/json/version", timeout=_PROBE_TIMEOUT)
-        return r.status_code == 200
-    except httpx.HTTPError:
+        status, _ = _http("GET", f"{url.rstrip('/')}/json/version", _PROBE_TIMEOUT)
+        return status == 200
+    except (OSError, ValueError):
         return False
 
 
@@ -224,11 +237,9 @@ def _ensure_page(url: str) -> None:
     Opening a blank tab over the HTTP endpoint costs one request and turns a
     hard failure into a browser that simply has a window again.
     """
-    import httpx
-
     base = url.rstrip("/")
     try:
-        targets = httpx.get(f"{base}/json/list", timeout=_PROBE_TIMEOUT).json()
+        targets = json.loads(_http("GET", f"{base}/json/list", _PROBE_TIMEOUT)[1])
         # Shape-checked, not trusted: `browser.cdp_url` can point at anything —
         # a proxy, a different tool, an error page that happens to serve JSON —
         # and an unchecked `t.get` there raises AttributeError from inside the
@@ -240,9 +251,9 @@ def _ensure_page(url: str) -> None:
             return
         # PUT, not GET: Chromium made /json/new PUT-only to stop a stray page
         # navigation from opening tabs in someone's browser.
-        httpx.put(f"{base}/json/new?about:blank", timeout=_PROBE_TIMEOUT)
+        _http("PUT", f"{base}/json/new?about:blank", _PROBE_TIMEOUT)
         logger.info("browser: no page target, opened a blank tab")
-    except (httpx.HTTPError, ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         logger.debug("browser: could not ensure a page target: %s", exc)
 
 

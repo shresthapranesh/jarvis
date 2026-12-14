@@ -30,16 +30,24 @@ const RECURSION_LIMIT: u32 = 50;
 
 /// A sub-agent's system prompt (`turn.rs`), and a workflow node's worker's.
 /// There is one kind of either: what it is for, and how it should go about
-/// it, is whatever the agent that tasked it says.
-pub const SUBAGENT_PROMPT: &str = "You are a sub-agent: another agent has delegated a task to you, and your reply goes back to that agent, not \
+/// it, is whatever the agent that tasked it says. Its Python lines are there
+/// only when jarvis's Python runs, as the main prompt's (`prompt::with_python`).
+pub fn subagent_prompt() -> &'static str {
+    static RENDERED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RENDERED.get_or_init(|| super::prompt::with_python(SUBAGENT_PROMPT, crate::config::python().usable))
+}
+
+const SUBAGENT_PROMPT: &str = "You are a sub-agent: another agent has delegated a task to you, and your reply goes back to that agent, not \
      to a person. Do what the task asks, the way it asks — its instructions on approach, sources, scope, format \
      and length are yours to follow. You see only this conversation: everything you were given is in the task and \
      its context — and the project's instructions, when the work is part of one — and later messages here are \
      follow-ups on the same work. Work with run(command) — a shell command, with full network/filesystem access, \
      in the workspace you share with the agent that tasked you: its files are there, and what you write there it \
      can read. Nothing but files is kept between calls, so write a script file and run it, and save what you'll \
-     reuse. In Python, `from tools.research import search, read` — search(query) returns [{title, url, snippet}] \
-     leads and read(url) returns a page's main text. The platform is the `jarvis` command (`jarvis help`). Use \
+     reuse. {{python}}In Python, `from tools.research import search, read` — search(query) returns [{title, url, snippet}] \
+     leads and read(url) returns a page's main text.{{/python}}{{no-python}}The web: `jarvis search \"query\"` returns \
+     [{title, url, snippet}] leads and `jarvis read <url>` a page's main text. There is no Python here: compute with \
+     the shell (awk, sed, sort, jq where installed).{{/no-python}} The platform is the `jarvis` command (`jarvis help`). Use \
      read_file/write_file/list_files for files and the artifact tools for documents worth keeping. \
      Verify before you report: run what you wrote, read what you cite. If you cannot do or find something, say so \
      explicitly — do not guess. When you are done, give your complete answer concisely as your final response.";
@@ -230,7 +238,7 @@ impl<'c, 'a> Worker<'c, 'a> {
         let history = compact::per_call_for(&ctx.model, history.to_vec());
         let shaped = shape::repair_orphan_tool_calls(shape::strip_thinking_for(&ctx.model, history));
         let append_only = llm::preserves_thinking(&ctx.model);
-        let layout = Layout { system: SUBAGENT_PROMPT, segments: &[], volatile: "", cache: ctx.cache, provider, append_only };
+        let layout = Layout { system: subagent_prompt(), segments: &[], volatile: "", cache: ctx.cache, provider, append_only };
         let prompt = shape::build(&layout, shaped);
         let blobs = Default::default();
         let req = Request {

@@ -1,13 +1,15 @@
 # Taking Python out of the agent's path
 
+**Done** — all five phases. Kept as the record of what was done and decided.
+
 The server is Rust; what's left of Python is the agent's notebook kernel
 (`edge/src/kernels/`) and what it preloads (`tools/`: the `jarvis` SDK, web,
 browser). This plan removes the kernel, then moves the SDK, the web tools
 and the browser into the Rust binary, until Python is an optional
 interpreter the agent uses for data work — like any other program on the box.
 
-Each phase ships on its own and leaves jarvis working. Tick items when they're
-on `main`; `ROADMAP.md` points here.
+Each phase ships on its own and leaves jarvis working. Ticked when built
+(phases 1–5 on the `python-exit` branch); `ROADMAP.md` points here.
 
 ## Why
 
@@ -122,11 +124,23 @@ runs. Nothing is held between calls.
 
 **Done when** a real research chat, a board task with sub-agents and a
 workflow agent node all run with no `ipykernel` process, and idle RSS after a
-turn is the server's alone. (Not yet: only a CLI `run` and a web chat on
-Gemini were tried; the board task, the workflow node and the before/after
-research comparison are still to do.) Check behaviour on a few real research queries
-before and after: the risk is an agent that re-fetches what it used to keep
-in variables.
+turn is the server's alone. Done (phase 5, `gemini-3.1-flash-lite`, a debug
+build, a throwaway `WORK_DIR`): with no Python at all (`JARVIS_PYTHON=/nonexistent`,
+a `PATH` of links to shell tools only) a web chat computed two numbers with
+`sh`/`awk`/`bc` and saved them; a board task ran `run_agents` with two
+sub-agents (`seq`/`awk`, files in the shared workspace) and finished
+`complete_task`; a workflow agent node wrote and ran a shell script; a prompt
+automation ran `printf | wc`; a code automation failed with the "needs Python"
+error. A process tracer on the server's tree saw `sh`/`bash`/`seq`/
+`jarvis-edge extract` and no `python`; idle RSS after the runs ~50 MB with no
+child process. With Python back, a research chat ran `jarvis search` (DuckDuckGo
+answered), one `jarvis read` of two URLs saved to a file, and a pandas script
+(`python3 get_radii.py`); idle RSS ~60 MB, no child. Seen: the weak model's
+first no-Python try reached for `python3` despite the prompt (it then
+switched; the "no Python" line was moved up into "Working with run()" and the
+second run went straight to shell); and with Python it wrote the radii from
+what it knew after reading only the head of the saved page — not a re-fetch,
+the risk named here, but a read it didn't use. No kernel, no re-fetching seen.
 
 ## Phase 2 — the SDK becomes `jarvis` (Rust CLI)
 
@@ -234,15 +248,46 @@ command.
 
 ## Phase 5 — Python optional
 
-- [ ] The server starts, chats, runs sub-agents, workflows and board tasks
-  with no Python on the box; the prompt says Python is there only when it is.
-- [ ] Code automations (`agent/automation.rs:run_code`) need Python: a clear
-  error when there's none.
-- [ ] `pyproject.toml`: numpy, pandas, yfinance, optional playwright; `httpx`
-  gone if nothing uses it (`ddgs`, `trafilatura`, `pypdf` went in phase 3).
-- [ ] Docker image: a slim one without Python, a full one with it.
-- [ ] `CLAUDE.md` files (root, `edge/`, `tools/`) and `ROADMAP.md` rewritten
-  for the new shape.
+- [x] Detection in one place: `config::python()` — `JARVIS_PYTHON` (or
+  `JARVIS_KERNEL_PYTHON`; set to a path that isn't there, it switches Python
+  off), else the checkout's `.venv`, else `python3` on `PATH` — probed once
+  (`-c`: runs? finds `playwright`?), cached, one info line at start, no
+  failure when absent. The Playwright check from phase 4 folded into it.
+- [x] The server starts, chats, runs sub-agents, workflows and board tasks
+  with no Python on the box. `run`: `PYTHONPATH` only when the checkout has
+  `tools/`, the venv's `bin`/`VIRTUAL_ENV` only when there is a venv, `jarvis`
+  first on `PATH` either way (`Shell::script_env`); nothing else in `shell/`
+  assumed the venv.
+- [x] The prompt says Python is there only when it is: `{{python}}…{{/python}}`
+  and `{{no-python}}…{{/no-python}}` pieces in `system_prompt.md`, rendered
+  once per server (`prompt::system_prompt` / `with_python`) — fixed per
+  server, so it stays the most stable, cached part. With none: a shell way
+  (`sh step.sh`, `awk`, `jq`, `date`) and "There is no Python on this
+  machine". The sub-agent prompt (`workers::subagent_prompt`), `run`'s
+  description and the browser segment's Playwright lines likewise; with
+  Python the sub-agent prompt and `run`'s description are as before.
+- [x] Code automations (`agent/automation.rs:run_code`) need Python: with
+  none the run fails at once — "code automations need Python: set
+  JARVIS_PYTHON or install python3 (<path> doesn't run)". They get a `run`
+  command's environment, unscoped (`PYTHONPATH`, `jarvis` on `PATH`,
+  `JARVIS_API_URL`, the absolute paths), so `import jarvis` works there.
+  Decided: creating or updating one without Python is allowed — the error at
+  run time says what to do, and a server given Python later runs it.
+- [x] `pyproject.toml`: numpy, pandas, yfinance; Playwright as the `browser`
+  dependency group (default; `--no-group browser` drops it); `httpx` out of
+  the runtime (`tools/browser.py` uses `urllib` now) into dev, where the tests
+  use it. `tools/` is standard library but for Playwright.
+- [x] Docker: one `Dockerfile`, `--target slim` (the binary + SPA on
+  `debian:bookworm-slim`, `curl`/`jq`, no Python) and `--target full` (the
+  default: + the uv Python 3.13 image, the `.venv`, `tools/`, Playwright's
+  Chromium unless `INSTALL_BROWSERS=false`); healthchecks by `curl`; compose
+  picks with `JARVIS_TARGET`. Not built here: no Docker daemon was available.
+- [x] Tests: `edge/tests/python.rs` (no Python: a chat's `run`, `jarvis` on
+  `PATH`, no Python lines in the prompt or `run`'s description, the code
+  automation's error; with Python: the lines, `import jarvis` in a code
+  automation), unit tests for the renderer, the description and the env.
+- [x] `CLAUDE.md` files (root, `edge/`, `tools/`), `edge/README.md`,
+  `README.md`, `docs/DEPLOY.md` and `ROADMAP.md` rewritten for the new shape.
 
 ## Open decisions
 

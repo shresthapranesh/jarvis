@@ -314,7 +314,7 @@ impl Agent {
         };
         if spec.input_type != "prompt" && spec.input_type != "monitor" {
             let end = match spec.input_type.as_str() {
-                "code" => automation::run_code(&spec, run).await,
+                "code" => automation::run_code(&spec, run, &self.shell).await,
                 "webhook" => automation::run_webhook(&spec, run).await,
                 other => automation::End::Failed(format!("Unknown input_type: {other}")),
             };
