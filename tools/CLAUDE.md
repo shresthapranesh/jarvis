@@ -25,7 +25,8 @@ Everything else is the `jarvis` command (`edge/src/sdk/`, the server binary unde
 ## Web vs browser
 - The **web** is the `jarvis` command's: `jarvis search "q"`, `jarvis read URL [--max-chars N] [--offset N] [--browser] [--fresh]`, `jarvis read URL URL …` (read_many) — run in the server (`edge/src/research/`; README "The web"): Tavily/Brave/DuckDuckGo, fetch by content type, the `trafilatura` crate and `pdf-extract` in a child process, an in-memory cache (15 min) the windows re-slice, the browser rung with the challenge hand-off. Tested in `edge/tests/web.rs`.
 - `research.py` is a thin wrapper over it (`search`, `read`, `read_many` → `jarvis call …`, via `sdk.py`; `read.many`, `js=` kept) — standard library only, so importing it is cheap (`tests/test_research_wrapper.py`). No `trafilatura`, `pypdf` or `ddgs` in Python any more.
-- `browser.py` is the **browser** for scripts: `page()`, one persistent headed Chromium reached over CDP. It knows nothing about reading pages; the two don't import each other.
+- The **browser** is driven mainly with `jarvis browser goto|snapshot|click|type|select|press|scroll|back|wait|eval|screenshot|tabs|tab|new-tab|close-tab` — in the server (`edge/src/browser/act.rs`, README "The browser"): a snapshot is the page's accessibility tree as an outline whose controls carry refs (`[e7]`), good until the next snapshot or navigation; `screenshot` lands in `$JARVIS_OUT`, so the model sees it. Policy keys are per verb, `sdk:browser_<verb>`. Tested in `edge/tests/browser_act.rs`.
+- `browser.py` is the escape hatch for long scripted flows: `page()`, Playwright on the same persistent headed Chromium over CDP (the first tab — `jarvis browser tab` moves the server's agent tab, not this). It knows nothing about reading pages; the two don't import each other. The prompt mentions it only when jarvis's Python has Playwright.
 - The browser is its own process both the server and the agent's scripts attach to; its dedicated profile is required (Chromium refuses remote debugging on the default profile) and is the containment boundary.
 - Scripts drive it with `with page() as tab:` — Playwright's sync API (a `run` command has no event loop); `page()` announces start/done/error for the live-view chip (`browserActivity`), as the server's browser rung does. The tab outlives the script.
 - A `jarvis read` that meets a challenge page parks on an `Approval` row for the human to clear in the visible window; skipped when there's no conversation.
@@ -36,6 +37,7 @@ Everything else is the `jarvis` command (`edge/src/sdk/`, the server binary unde
 The server's (`edge/src/browser/`), attached to the same browser the agent's scripts drive.
 - Frames come from CDP `Page.startScreencast` on the server's own CDP client; sent as binary WebSocket messages, not GraphQL.
 - Screencast runs only while someone watches (ref-counted). Per-subscriber queues are depth 1, drop-oldest. A tab is opened (`PUT /json/new`) when none exist; one screenshot is sent on attach, since screencast only emits on paint.
+- It follows the agent's tab: `jarvis browser tab|new-tab|close-tab` (or a click that opens a tab) moves the cast with it.
 - The UI's Browser button follows the `browserAvailable` query, not run events. The agent's prompt mentions the browser only when one is running.
 
 ## Package imports

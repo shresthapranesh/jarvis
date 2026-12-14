@@ -217,16 +217,20 @@ command.
 
 ## Phase 4 — the browser in Rust (`jarvis browser …`)
 
-- [ ] The server holds the CDP session to the persistent tab; the CLI sends
-  it commands: `goto`, `snapshot` (page text / accessibility tree with refs),
-  `click <ref|selector>`, `type`, `press`, `scroll`, `eval <js>`, `tabs`,
+- [x] The server drives the persistent tab over its own CDP client
+  (`browser/act.rs`, one `browserAct` mutation); the CLI sends it commands:
+  `goto`, `snapshot` (the accessibility tree as an outline with refs,
+  `browser/snapshot.rs`), `click <ref|selector>`, `type`, `press`, `scroll`,
+  `select`, `back`, `wait`, `eval <js>`, `tabs`/`tab`/`new-tab`/`close-tab`,
   `screenshot` (written to `$JARVIS_OUT`, so it reaches the model as an
-  image).
-- [ ] Decision: CLI (no schema cost, code-first) or a bound `browser` tool
-  bound only while a browser runs. Leaning CLI: screenshots already reach
-  the model through `$JARVIS_OUT`.
-- [ ] Playwright stays as the escape hatch for long scripted flows; the
-  prompt mentions it only when Python and Playwright are installed.
+  image). The agent's tab is shared with the read rung (one lock) and the
+  live view (it follows the tab). Challenge hand-off after `goto`.
+- [x] Decision: CLI (`jarvis browser …`, policy `sdk:browser_<verb>`) — no
+  schema cost, code-first; screenshots reach the model through `$JARVIS_OUT`.
+- [x] Playwright stays as the escape hatch for long scripted flows; the
+  prompt mentions it only when jarvis's Python imports Playwright.
+- [x] Tests: `edge/tests/browser_act.rs` on a fake DevTools browser
+  (`tests/support/devtools.rs`), the outline on a recorded tree.
 
 ## Phase 5 — Python optional
 
@@ -246,4 +250,4 @@ command.
 2. ~~The `read()` cache: disk or none.~~ Disk; since phase 3 the server's memory.
 3. ~~After phase 2: keep a thin Python `jarvis` wrapper or not.~~ Kept.
 4. ~~The `ddgs` fallback: port a scraper or require a search key.~~ Ported (best-effort; a key is the reliable path).
-5. Browser control: CLI or a bound tool.
+5. ~~Browser control: CLI or a bound tool.~~ CLI (`jarvis browser …`).

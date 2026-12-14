@@ -1,8 +1,14 @@
 //! `browserAvailable` — whether a CDP browser answers at the configured
 //! endpoint (`queries/browser.py`). The chat page asks on every load, so it is
 //! served here rather than by starting Python to make one local request.
+//!
+//! `browserAct` — `jarvis browser …` (`browser/act.rs`): one mutation for
+//! every action, its arguments as the command bound them. The actions share
+//! everything else (the tab and its lock, the announce, the answer's shape),
+//! and the command's catalogue already types and checks the arguments, so
+//! a field per action would only grow the schema the UI never calls.
 
-use async_graphql::{Context, Object, Result};
+use async_graphql::{Context, Json, Object, Result, SimpleObject};
 use sqlx::SqlitePool;
 
 use super::EdgeData;
@@ -51,6 +57,32 @@ impl BrowserMutation {
         let conversation = conversation_id.filter(|c| !c.is_empty()).or_else(|| from.conversation.clone());
         Ok(announce(ctx.data::<std::sync::Arc<crate::runs::Registry>>()?, conversation.as_deref(), &url, &phase))
     }
+
+    /// Drive the agent's tab in the persistent browser: `action` is one of
+    /// goto, snapshot, click, type, press, scroll, select, back, wait, eval,
+    /// screenshot, tabs, tab, new_tab, close_tab; `args` its arguments by the
+    /// `jarvis browser` command's names. Launches the browser when none runs;
+    /// waits its turn with `webRead`'s browser rung; announced on the
+    /// caller's (`X-Jarvis-Conversation`) run. Fails with what went wrong — a
+    /// stale ref, nothing matching, no browser.
+    async fn browser_act(&self, ctx: &Context<'_>, action: String, args: Option<Json<serde_json::Value>>) -> Result<BrowserAct> {
+        let research = ctx.data::<std::sync::Arc<crate::research::Research>>()?;
+        let conversation = ctx.data::<super::RequestFrom>().ok().and_then(|f| f.conversation.clone());
+        let args = args.map(|a| a.0).unwrap_or_else(|| serde_json::json!({}));
+        let acted = crate::browser::act::act(research.browser(), &action, &args, conversation.as_deref()).await?;
+        let (mime_type, image) = acted.image.unzip();
+        Ok(BrowserAct { text: acted.text, image, mime_type })
+    }
+}
+
+/// What a browser action came to.
+#[derive(SimpleObject)]
+pub struct BrowserAct {
+    /// What happened, for the model.
+    pub text: String,
+    /// A screenshot, base64.
+    pub image: Option<String>,
+    pub mime_type: Option<String>,
 }
 
 /// A `browser_step` on the conversation's live run — the live-view chip —

@@ -98,7 +98,7 @@ async fn help_lists_what_is_switched_on() {
     assert!(jobs.contains("jarvis.stop_job(") && !jobs.contains("jarvis.list_jobs("), "{jobs}");
     assert_eq!(
         jarvis(&edge, &[], &["help", "nope"]).stdout,
-        "Unknown category 'nope'. Available: web, artifacts, conversations, automations, board, workflows, skills, memory, mcp, jobs"
+        "Unknown category 'nope'. Available: web, browser, artifacts, conversations, automations, board, workflows, skills, memory, mcp, jobs"
     );
 }
 

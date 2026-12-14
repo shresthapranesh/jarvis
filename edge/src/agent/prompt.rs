@@ -65,7 +65,7 @@ pub async fn retrieved(
     }
     parts.extend(mcp_servers(mcp));
     if browser_live(pool, http).await {
-        parts.push(seg("browser", BROWSER, true));
+        parts.push(seg("browser", browser_segment().await, true));
     }
     Ok(parts)
 }
@@ -322,21 +322,43 @@ fn mcp_servers(s: &crate::mcp::Snapshot) -> Option<Segment> {
 
 // ── the browser ─────────────────────────────────────────────────────────────
 
-const BROWSER: &str = "## Live browser\n\nA real Chromium with a persistent, logged-in profile is running and attached \
-over CDP. It is the way past sites that block automation, and the only way to click, scroll, or fill a form.\n\n\
-- `jarvis read <url> --browser` — one-shot read of a page through it.\n\
-- Drive it from a Python script with Playwright's sync API:\n  \
-```python\n  \
-from tools.browser import page\n  \
-with page() as tab:          # full Playwright sync API\n      \
-tab.goto(url)\n      \
-tab.click(\"text=Next\")\n      \
-html = tab.content()\n  \
-```\n  \
-The tab persists in the browser between scripts and turns — open `page()` again and it is still where you left it, \
-logged in; the script's variables don't, so write what you need to a file. Never \
-`chromium.launch()`: that starts a fresh headless browser with no profile, which is what gets blocked in the first \
-place.";
+const BROWSER: &str = "## Live browser\n\nA real Chromium with a persistent, logged-in profile is running — the way past sites \
+that block automation, and the only way to click, type or fill a form. Drive it with `jarvis browser` (`jarvis help browser`):\n\
+  jarvis browser goto <url>         # load it; prints the final URL and title\n\
+  jarvis browser snapshot           # the page as text, each control tagged with a ref like [e7]\n\
+  jarvis browser click e7           # also: type e3 \"text\" [--submit], select e5 \"option\", press Enter, scroll down, back\n\
+  jarvis browser screenshot         # saved under $JARVIS_OUT, so you see it\n\
+Act by ref, then snapshot (or screenshot) to check; each action says whether it navigated. A ref lasts until the next \
+snapshot or navigation. The tab persists, logged in, between calls and turns; `jarvis read <url> --browser` reads a \
+page's text through it.";
+
+/// Said only where Playwright is installed for jarvis's Python.
+const PLAYWRIGHT: &str = "\nFor a long scripted flow, Playwright's sync API in a Python script: `from tools.browser import page`, then \
+`with page() as tab:` (the first tab, attached over CDP). Never `chromium.launch()`: a fresh headless browser with no \
+profile is what gets blocked in the first place.";
+
+/// The browser segment: Playwright's lines only where Python has it.
+async fn browser_segment() -> String {
+    if playwright().await { format!("{BROWSER}{PLAYWRIGHT}") } else { BROWSER.to_string() }
+}
+
+/// Whether jarvis's Python imports Playwright — asked once per server: the
+/// segment is cached, so it shouldn't change under a conversation.
+async fn playwright() -> bool {
+    static FOUND: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+    *FOUND
+        .get_or_init(|| async {
+            let check = tokio::process::Command::new(crate::config::python())
+                .args(["-c", "import importlib.util, sys; sys.exit(importlib.util.find_spec('playwright') is None)"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .status();
+            matches!(tokio::time::timeout(Duration::from_secs(10), check).await, Ok(Ok(s)) if s.success())
+        })
+        .await
+}
 
 /// `_BROWSER_PROBE_TTL`: a probe answers for a minute.
 const BROWSER_TTL: Duration = Duration::from_secs(60);

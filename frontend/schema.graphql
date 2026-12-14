@@ -261,6 +261,21 @@ input BoardTaskUpdateInput {
 	parentIds: [ID!]
 }
 
+"""
+What a browser action came to.
+"""
+type BrowserAct {
+	"""
+	What happened, for the model.
+	"""
+	text: String!
+	"""
+	A screenshot, base64.
+	"""
+	image: String
+	mimeType: String
+}
+
 type BrowserStepEvent {
 	url: String!
 	phase: String!
@@ -715,6 +730,16 @@ type Mutation {
 	Whether it reached a run; false (no live run) is normal, not an error.
 	"""
 	browserActivity(url: String!, phase: String! = "start", conversationId: String): Boolean!
+	"""
+	Drive the agent's tab in the persistent browser: `action` is one of
+	goto, snapshot, click, type, press, scroll, select, back, wait, eval,
+	screenshot, tabs, tab, new_tab, close_tab; `args` its arguments by the
+	`jarvis browser` command's names. Launches the browser when none runs;
+	waits its turn with `webRead`'s browser rung; announced on the
+	caller's (`X-Jarvis-Conversation`) run. Fails with what went wrong — a
+	stale ref, nothing matching, no browser.
+	"""
+	browserAct(action: String!, args: JSON): BrowserAct!
 	"""
 	A URL's text — a page's main content, a PDF's pages, a text body as
 	it is — `maxChars` of it from `offset`. Never fails: a page that

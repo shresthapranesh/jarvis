@@ -40,9 +40,9 @@ pub struct Research {
     /// and between reads (the whole body has `fetch::DOWNLOAD_DEADLINE`).
     http: reqwest::Client,
     pub cache: cache::Cache,
-    browser: rung::Browser,
-    /// One shared browser: one read drives its tab at a time.
-    browser_lock: tokio::sync::Mutex<()>,
+    /// One shared browser: a read takes its tab's lock (`AgentTab::lock`),
+    /// which `jarvis browser` actions take too.
+    browser: Arc<rung::Browser>,
 }
 
 /// A read's full text, or the message that says why there is none.
@@ -67,12 +67,12 @@ impl Research {
             .read_timeout(Duration::from_secs(20))
             .build()
             .expect("an HTTP client");
-        Arc::new(Research {
-            http,
-            cache: Default::default(),
-            browser,
-            browser_lock: Default::default(),
-        })
+        Arc::new(Research { http, cache: Default::default(), browser: Arc::new(browser) })
+    }
+
+    /// The browser the reads use, for `browserAct`.
+    pub fn browser(&self) -> &Arc<rung::Browser> {
+        &self.browser
     }
 
     pub async fn search(&self, query: &str, max_results: usize) -> Result<Vec<search::Hit>, String> {
@@ -138,7 +138,7 @@ impl Research {
             // asked for it; an escalation stays quiet and keeps what the
             // plain fetch managed.
             let rendered = {
-                let _turn = self.browser_lock.lock().await;
+                let _turn = self.browser.tab.lock.lock().await;
                 match self.browser.html(url, conversation).await {
                     Ok(html) => Ok(extract::html(html, url).await),
                     Err(e) => Err(e),
@@ -169,8 +169,8 @@ impl Research {
                 ""
             } else {
                 " If the site blocks automation, retry with `jarvis read <url> --browser` (read(url, browser=True) in \
-                 Python) to go through a real logged-in browser, or drive the page yourself: `from tools.browser import \
-                 page` then `with page() as tab:` (Playwright's sync API)."
+                 Python) to go through a real logged-in browser, or drive the page yourself: `jarvis browser goto <url>`, \
+                 then `jarvis browser snapshot` (`jarvis help browser`)."
             };
             return Read::failed(format!("No readable text extracted from {}.{detail}{hint}", repr_str(url)));
         }
