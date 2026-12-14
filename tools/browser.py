@@ -1,9 +1,10 @@
 """A real, persistent Chromium the agent's scripts can drive — `page()`.
 
-`jarvis read` (the server's `edge/src/research/`) reads pages in this same
-browser as its second rung, over the server's own CDP client; this module is
-only for scripts that drive it themselves: `with page() as tab:`, Playwright's
-sync API attached over CDP. The browser is started the way a person starts
+The agent drives this browser mainly with `jarvis browser goto|snapshot|click|…`
+and `jarvis read` reads pages in it — both in the server (`edge/src/browser/`,
+`edge/src/research/`) over its own CDP client. This module is the escape hatch
+for long scripted flows: `with page() as tab:`, Playwright's sync API attached
+over CDP, on the first tab (`jarvis browser tab` moves the server's, not this). The browser is started the way a person starts
 one: headed, with a profile that keeps its cookies between runs. Playwright
 needs no downloaded browsers: `connect_over_cdp` speaks to one you already have.
 

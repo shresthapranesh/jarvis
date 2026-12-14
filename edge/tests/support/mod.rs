@@ -5,6 +5,8 @@
 //! `mod support;` in a test file under `edge/tests/`.
 #![allow(dead_code)]
 
+pub mod devtools;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};

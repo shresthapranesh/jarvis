@@ -15,6 +15,10 @@
 //! (the CLI, tests): nobody to ask, the page is read as it is. The browse is
 //! announced on the conversation's live run (`browser_step`), from when the
 //! browser is in hand — a read that never reached one lights nothing.
+//!
+//! `jarvis browser goto` (`browser/act.rs`) loads pages the same way and
+//! shares the challenge check and hand-off; the caller holds
+//! `AgentTab::lock` around either.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -57,6 +61,9 @@ pub struct Browser {
     pub http: reqwest::Client,
     pub work_dir: PathBuf,
     pub registry: Arc<Registry>,
+    /// The agent's tab and the lock over driving it, shared with
+    /// `jarvis browser` (`browser/act.rs`) and the live view.
+    pub tab: Arc<crate::browser::AgentTab>,
 }
 
 /// The marker that fired, or "". Gated on the body being short first,
@@ -76,7 +83,7 @@ impl Browser {
         let attach = async {
             let endpoint = crate::browser::ensure_running(&self.pool, &self.http, &self.work_dir).await?;
             let (cdp, mut events) = Cdp::connect(&self.http, &endpoint).await?;
-            let session = crate::browser::agent_tab(&cdp, &mut events).await?;
+            let session = crate::browser::agent_tab(&cdp, &mut events, &self.tab).await?.page().session.clone();
             Ok::<_, String>((cdp, events, session))
         };
         let (cdp, mut events, session) = tokio::time::timeout(ATTACH_TIMEOUT, attach)
@@ -120,7 +127,7 @@ impl Browser {
     /// Park until a human clears the challenge in the open window: an
     /// `Approval` row, polled until answered. False when there is nobody to
     /// ask, or the gate couldn't be raised.
-    async fn ask_human(&self, url: &str, marker: &str, conversation: Option<&str>) -> bool {
+    pub(crate) async fn ask_human(&self, url: &str, marker: &str, conversation: Option<&str>) -> bool {
         let Some(conversation) = conversation.filter(|c| !c.is_empty()) else { return false };
         let args = json!({
             "url": url,
@@ -188,7 +195,7 @@ async fn navigate(cdp: &Cdp, events: &mut mpsc::UnboundedReceiver<Event>, sessio
 
 /// The page's HTML, title and body text.
 async fn content(cdp: &Cdp, session: &str) -> Result<(String, String, String), String> {
-    let expression = "[document.documentElement ? document.documentElement.outerHTML : '', document.title || '', \
+    let expression = "/*jarvis:content*/ [document.documentElement ? document.documentElement.outerHTML : '', document.title || '', \
                       document.body ? document.body.innerText : '']";
     let call = cdp.call(Some(session), "Runtime.evaluate", json!({"expression": expression, "returnByValue": true}));
     let result = tokio::time::timeout(PAGE_TIMEOUT, call).await.map_err(|_| "reading the page timed out".to_string())??;

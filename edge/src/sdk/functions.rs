@@ -39,6 +39,7 @@ pub async fn call(name: &str, ctx: &Ctx, b: &Bound) -> Done {
         "search" => web_search(ctx, b).await,
         "read" => web_read(ctx, b).await,
         "read_many" => web_read_many(ctx, b).await,
+        browser if browser.starts_with("browser_") => browser_act(ctx, &browser["browser_".len()..], b).await,
         "list_artifacts" => list_artifacts(ctx, b).await,
         "read_artifact" => read_artifact(ctx, b).await,
         "list_artifact_versions" => list_artifact_versions(ctx, b).await,
@@ -173,6 +174,51 @@ async fn web_read_many(ctx: &Ctx, b: &Bound) -> Done {
     let data = ctx.api.query_for(q, vars, read_timeout()).await?;
     let pages = rows(&data["webReadMany"]).iter().map(|p| (text(&p["url"]).to_string(), text(&p["text"]).to_string())).collect();
     Ok(Out::Pages(pages))
+}
+
+// ── The browser ─────────────────────────────────────────────────────────────
+
+/// `jarvis browser <verb>`: the server drives the tab (`browserAct`); a
+/// screenshot comes back as bytes, written here under `$JARVIS_OUT` so the
+/// `run` tool shows it to the model.
+async fn browser_act(ctx: &Ctx, action: &str, b: &Bound) -> Done {
+    let q = "mutation($a: String!, $x: JSON) { browserAct(action: $a, args: $x) { text image mimeType } }";
+    let vars = json!({"a": action, "x": Value::Object(b.args.clone())});
+    // A goto may wait on a human clearing a challenge, or its turn behind a read that does.
+    let data = ctx.api.query_for(q, vars, read_timeout()).await.map_err(|e| e.strip_prefix("GraphQL error: ").map(str::to_string).unwrap_or(e))?;
+    let acted = &data["browserAct"];
+    let said = text(&acted["text"]).to_string();
+    let Some(image) = acted["image"].as_str() else { return Ok(Out::Text(said)) };
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(image).map_err(|e| format!("the screenshot came back garbled: {e}"))?;
+    let ext = if text(&acted["mimeType"]) == "image/jpeg" { "jpg" } else { "png" };
+    let path = screenshot_path(ext)?;
+    std::fs::write(&path, bytes).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    // Relative to where the command runs when it is under it (paths compared as the disk has them: /var is /private/var on macOS).
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).ok();
+    let shown = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| Some((real(&cwd)?, real(&path)?)))
+        .and_then(|(cwd, at)| at.strip_prefix(cwd).ok().map(|p| p.display().to_string()));
+    Ok(Out::Text(format!("Saved {} — {said}", shown.unwrap_or_else(|| path.display().to_string()))))
+}
+
+/// `$JARVIS_OUT/browser-<n>.<ext>` (the current directory outside a `run`
+/// command), `n` one past the highest there.
+fn screenshot_path(ext: &str) -> Result<std::path::PathBuf, String> {
+    let dir = std::env::var_os("JARVIS_OUT").filter(|d| !d.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| ".".into());
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    let taken = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_prefix("browser-")?.split('.').next()?.parse::<u64>().ok()
+        })
+        .max()
+        .unwrap_or(0);
+    Ok(dir.join(format!("browser-{}.{ext}", taken + 1)))
 }
 
 // ── Artifacts ───────────────────────────────────────────────────────────────

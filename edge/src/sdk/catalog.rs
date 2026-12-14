@@ -165,7 +165,7 @@ pub fn by_name(name: &str) -> Option<&'static Function> {
 /// A function by `<category> <verb>` — its verb, or its SDK name as the verb.
 pub fn by_verb(category: &str, verb: &str) -> Option<&'static Function> {
     let verb = verb.replace('-', "_");
-    FUNCTIONS.iter().find(|f| f.category == category && (f.verb == verb || f.name == verb))
+    FUNCTIONS.iter().find(|f| f.category == category && (f.verb.replace('-', "_") == verb || f.name == verb))
 }
 
 /// The keyword arguments `update_<x>(id, **fields)` takes, typed as the
@@ -186,6 +186,7 @@ pub fn field_type(function: &str, field: &str) -> Option<Ty> {
 
 pub const CATEGORIES: &[(&str, &str)] = &[
     ("web", "search the web; read pages, PDFs and text files (`jarvis search`, `jarvis read`)"),
+    ("browser", "drive the persistent logged-in browser: goto, snapshot, click/type by ref, screenshot"),
     ("artifacts", "read/list saved deliverables (write_artifact stays a tool)"),
     ("conversations", "search and re-read past chats (in a project, its other conversations), message another one"),
     ("automations", "scheduled or on-demand tasks (cron, code, webhook, monitor)"),
@@ -263,6 +264,188 @@ return; a URL that fails gets its failure message, never an error, so one
 bad link costs only its own entry. Plain fetches run in parallel (six at a
 time); pages that need the real browser take turns in it. On the command
 line each page is printed under a `=== <url> ===` line."#,
+    },
+    Function {
+        name: "browser_goto",
+        category: "browser",
+        verb: "goto",
+        params: &[Param { name: "url", ty: Ty::Str, default: Def::Required }],
+        rest: None,
+        returns: "str",
+        doc: r#"Open a URL in the browser's tab — the persistent, logged-in one the live view shows.
+
+Waits for the page to load and settle, then prints the final URL and title.
+A challenge page ("verify you are human") is handed to a human to clear in
+the window, and the command waits for them. Next: `jarvis browser snapshot`."#,
+    },
+    Function {
+        name: "browser_snapshot",
+        category: "browser",
+        verb: "snapshot",
+        params: &[
+            Param { name: "selector", ty: Ty::OptStr, default: Def::Null },
+            Param { name: "max_chars", ty: Ty::Int, default: Def::Int(12000) },
+            Param { name: "offset", ty: Ty::Int, default: Def::Int(0) }
+        ],
+        rest: None,
+        returns: "str",
+        doc: r#"The page as text: title, URL, then an outline — headings, text, lists, tables — with every control tagged by a ref like [e7].
+
+Each control shows its role, name, value or state (checked, disabled…), a
+link where it goes, a select its options. click/type/select take the refs;
+they stay valid until the next snapshot or navigation. `--selector CSS`
+outlines one part of the page; a long outline is cut at max_chars with a
+note (`--offset N` for the rest). Frames' content isn't outlined — use eval
+or a screenshot."#,
+    },
+    Function {
+        name: "browser_click",
+        category: "browser",
+        verb: "click",
+        params: &[Param { name: "target", ty: Ty::Str, default: Def::Required }],
+        rest: None,
+        returns: "str",
+        doc: r#"Click an element as a user would: scrolled into view, a real mouse click at its centre.
+
+target: a ref from the last snapshot (e12), a CSS selector, or text=Label.
+Prints what followed — navigated (to where), a new tab (now driven), a
+dialog (accepted), or no navigation — so no snapshot is needed just to know."#,
+    },
+    Function {
+        name: "browser_type",
+        category: "browser",
+        verb: "type",
+        params: &[
+            Param { name: "target", ty: Ty::Str, default: Def::Required },
+            Param { name: "text", ty: Ty::Str, default: Def::Required },
+            Param { name: "submit", ty: Ty::Bool, default: Def::Bool(false) },
+            Param { name: "append", ty: Ty::Bool, default: Def::Bool(false) }
+        ],
+        rest: None,
+        returns: "str",
+        doc: r#"Type into a text field (a ref, a CSS selector or text=Label): its contents replaced, or kept with --append.
+
+--submit presses Enter afterwards and says what followed. Prints the
+field's value after (a password's length only)."#,
+    },
+    Function {
+        name: "browser_press",
+        category: "browser",
+        verb: "press",
+        params: &[Param { name: "key", ty: Ty::Str, default: Def::Required }],
+        rest: None,
+        returns: "str",
+        doc: r#"Press a key on whatever has focus, and say what followed.
+
+Enter, Tab, Escape, Backspace, Delete, Space, ArrowUp/Down/Left/Right,
+PageUp, PageDown, Home, End, F1–F12, one character, or a combination:
+Shift+Tab, Control+a."#,
+    },
+    Function {
+        name: "browser_scroll",
+        category: "browser",
+        verb: "scroll",
+        params: &[Param { name: "target", ty: Ty::Str, default: Def::Str("down") }],
+        rest: None,
+        returns: "str",
+        doc: r#"Scroll: down / up (most of a screen, with the wheel at the viewport's centre), top / bottom, or a ref or selector into view.
+
+Prints which part of the page is showing."#,
+    },
+    Function {
+        name: "browser_select",
+        category: "browser",
+        verb: "select",
+        params: &[
+            Param { name: "target", ty: Ty::Str, default: Def::Required },
+            Param { name: "value", ty: Ty::Str, default: Def::Required }
+        ],
+        rest: None,
+        returns: "str",
+        doc: r#"Choose an option of a <select> (a combobox in the snapshot) by its value or its text.
+
+A custom dropdown isn't a <select>: click it, snapshot, click the option."#,
+    },
+    Function {
+        name: "browser_back",
+        category: "browser",
+        verb: "back",
+        params: &[],
+        rest: None,
+        returns: "str",
+        doc: r#"Go back one page in the tab's history; prints where it landed."#,
+    },
+    Function {
+        name: "browser_wait",
+        category: "browser",
+        verb: "wait",
+        params: &[
+            Param { name: "target", ty: Ty::Str, default: Def::Required },
+            Param { name: "timeout", ty: Ty::Float, default: Def::Float(10.0) }
+        ],
+        rest: None,
+        returns: "str",
+        doc: r#"Wait a time (2000, 2s) or until a CSS selector shows a visible element or text=… is on the page, up to timeout seconds (at most 60)."#,
+    },
+    Function {
+        name: "browser_eval",
+        category: "browser",
+        verb: "eval",
+        params: &[Param { name: "js", ty: Ty::Str, default: Def::Required }],
+        rest: None,
+        returns: "str",
+        doc: r#"Run JavaScript in the page and print its value — the last expression's, promises awaited; JSON, a string as it is.
+
+For what the outline doesn't show (an attribute, a table as data) or the
+page's own functions. A thrown error is the command's error."#,
+    },
+    Function {
+        name: "browser_screenshot",
+        category: "browser",
+        verb: "screenshot",
+        params: &[Param { name: "full", ty: Ty::Bool, default: Def::Bool(false) }],
+        rest: None,
+        returns: "str",
+        doc: r#"Screenshot the tab — the viewport, or the whole page with --full (up to 8000 px tall).
+
+Saved as $JARVIS_OUT/browser-<n>.png (a JPEG when a PNG would be too big
+to show), so the run tool shows it to you after the output; prints the path."#,
+    },
+    Function {
+        name: "browser_tabs",
+        category: "browser",
+        verb: "tabs",
+        params: &[],
+        rest: None,
+        returns: "str",
+        doc: r#"The browser's tabs, numbered; * marks the one these commands drive and the live view shows."#,
+    },
+    Function {
+        name: "browser_tab",
+        category: "browser",
+        verb: "tab",
+        params: &[Param { name: "index", ty: Ty::Int, default: Def::Required }],
+        rest: None,
+        returns: "str",
+        doc: r#"Drive tab <index> (from `jarvis browser tabs`) and bring it to the front."#,
+    },
+    Function {
+        name: "browser_new_tab",
+        category: "browser",
+        verb: "new-tab",
+        params: &[Param { name: "url", ty: Ty::OptStr, default: Def::Null }],
+        rest: None,
+        returns: "str",
+        doc: r#"Open a new tab and drive it — at url, loaded as goto loads one."#,
+    },
+    Function {
+        name: "browser_close_tab",
+        category: "browser",
+        verb: "close-tab",
+        params: &[Param { name: "index", ty: Ty::OptInt, default: Def::Null }],
+        rest: None,
+        returns: "str",
+        doc: r#"Close a tab (the driven one by default) and drive its neighbour. The last tab stays."#,
     },
     Function {
         name: "list_artifacts",

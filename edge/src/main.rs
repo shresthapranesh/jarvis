@@ -117,6 +117,7 @@ fn bare_schema(pool: sqlx::SqlitePool, runs: Arc<runs::Registry>) -> gql::EdgeSc
         http: reqwest::Client::new(),
         work_dir: Default::default(),
         registry: runs.clone(),
+        tab: browser::AgentTab::new(),
     });
     gql::build(pool, data, runs, research)
 }
@@ -309,11 +310,14 @@ async fn serve() {
         scheduler: scheduler.clone(),
         mcp: mcp.clone(),
     };
+    // The agent's tab: reads, `jarvis browser` and the live view share it.
+    let agent_tab = browser::AgentTab::new();
     let research = research::Research::new(research::rung::Browser {
         pool: pool.clone(),
         http: http.clone(),
         work_dir: config.work_dir.clone(),
         registry: runs.clone(),
+        tab: agent_tab.clone(),
     });
     let schema = gql::build(pool.clone(), data, runs.clone(), research);
     tokio::spawn(scheduler.clone().run());
@@ -330,7 +334,7 @@ async fn serve() {
     if let Some(dir) = &config.static_dir {
         tracing::info!("serving the SPA from {}", dir.display());
     }
-    let screencast = browser::screencast::Screencast::new(pool.clone(), http.clone(), config.work_dir.clone());
+    let screencast = browser::screencast::Screencast::new(pool.clone(), http.clone(), config.work_dir.clone(), agent_tab);
     let state = AppState {
         config: Arc::new(config),
         pool: pool.clone(),

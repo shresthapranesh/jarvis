@@ -594,7 +594,9 @@ their raw flags and skip it.
   or browser ends the stream with `unavailable`/`"the browser went away"`
   (Python kept sending `idle`), and the next viewer attaches afresh; an attach
   that runs out its 15 s says so (Python sent an empty reason); a page in a
-  non-default browser context isn't skipped. Tested against a fake DevTools
+  non-default browser context isn't skipped. It follows the agent's tab
+  (`browser::AgentTab`'s chosen target): when `jarvis browser` switches,
+  opens or closes a tab, the cast moves to it. Tested against a fake DevTools
   browser in `tests/test_edge_browser.py`.
 
 ## Tests
@@ -657,6 +659,9 @@ puts that directory first on a command's `PATH`.
   destructive mutations (`approval::gate_action`).
 - **jobs** (`jobs.rs`): local process management — `sh -c` under `setsid`,
   `$WORK_DIR/jobs/<id>.json|.log|.exit`; nothing goes through the API.
+- **browser** (`browser_goto` … `browser_close_tab`, verbs `goto` …
+  `close-tab`): one `browserAct` call each (below, "The browser"); a
+  screenshot's bytes written by the command under `$JARVIS_OUT`.
 - **web** (`search`, `read`, `read_many`): bodies are the server's
   (below); `jarvis read URL URL …` is `read_many`, printed as `=== <url> ===`
   sections (JSON under `call`). These calls wait as long as a browser
@@ -705,11 +710,57 @@ every script shares one cache and one browser: `webSearch`, `webRead`,
 - Tested in `edge/tests/web.rs` (a local site, fake providers, DuckDuckGo
   fixtures, a fake DevTools browser).
 
+## The browser (`src/browser/act.rs`, `snapshot.rs`)
+
+`jarvis browser <verb>` drives the persistent, logged-in browser
+(`PYTHON_EXIT.md`, phase 4). One mutation, `browserAct(action, args: JSON)
+→ {text, image, mimeType}` (`gql/browser.rs`): the verbs share one driver
+and one output shape, and each is a catalogue function of its own
+(`browser_goto`, …; policy `sdk:browser_<verb>`) so help, binding and policy
+stay the command's. No caller restriction: the dedicated profile is the
+boundary.
+
+- **The agent's tab** (`browser::AgentTab`): a lock + the chosen target.
+  Each action takes the lock (the read rung takes the same one — one driver
+  at a time, a challenge hand-off holding it), connects (`ensure_running`,
+  15 s to attach), runs, disconnects. Tabs are numbered in the order first
+  seen; the chosen one (else the first) is driven, and the live view follows
+  it.
+- **snapshot**: `Accessibility.getFullAXTree` (or one element's subtree,
+  `--selector`) as an indented outline — `role "name" [eN] attrs`, links
+  `→ href` (same-origin as a path), a select's value and options, a row of
+  cells on one line; wrappers lifted, text the name already says dropped.
+  Refs are backend node ids, kept with the tab and the main frame's loader:
+  another tab's, a navigated page's, or a removed element's is refused as
+  stale. Windowed like `read` (`--max-chars` 12000, `--offset`).
+- **click**: scrolled into view, the centre of its box, mouse
+  moved/pressed/released (`el.click()` only with no box; a covering element
+  is said); then 800 ms to see what followed — a navigation (waited to
+  DOMContentLoaded + 1.5 s), a same-page URL change, a new tab (switched to),
+  or nothing. **type** focuses and selects (`--append`: caret at the end),
+  `Input.insertText`, reads the value back (falls back to the native setter);
+  `--submit` presses Enter. **press** takes `Enter`, `Shift+Tab`,
+  `Control+a`…; **select** a `<select>`'s option by value or text; **scroll**
+  `down|up|top|bottom|<ref>`; **back**; **wait** `<ms>|<selector>|text=…`.
+  A ref, a CSS selector or `text=…` names an element.
+- **eval**: `Runtime.evaluate` in REPL mode (top-level `await`, redeclared
+  `let`), a promise awaited, the value as JSON (a string as it is).
+- **screenshot** (`--full`: up to 8000 px): PNG, JPEG when over 1.4 MB; the
+  command writes `$JARVIS_OUT/browser-<n>.png` (the current directory outside
+  `run`), so the model sees it.
+- **goto** (`https://` added, `http://` for a local host): the challenge
+  check and hand-off as the rung's, said in the output.
+- A JavaScript dialog is accepted and said. `browser_step` start/done/error
+  on the caller's run (`X-Jarvis-Conversation`).
+- Tested in `edge/tests/browser_act.rs` (a fake DevTools browser,
+  `tests/support/devtools.rs`) and the outline on a recorded tree
+  (`tests/fixtures/ax_form.json`).
+
 ## What stays in Python
 
 What the agent's `run` commands import: `tools/browser.py` (`page()`,
-Playwright's sync API on the persistent browser — moving to Rust next,
-`PYTHON_EXIT.md`), and two wrappers over the `jarvis` command: `import
+Playwright's sync API on the persistent browser — the escape hatch for long
+scripted flows; `jarvis browser` is the main way), and two wrappers over the `jarvis` command: `import
 jarvis` (`tools/sdk.py`, through `tools/jarvis.py`) — `jarvis.<function>(…)`
 runs `jarvis call` and returns its parsed JSON, a wrong call raising
 `TypeError`, a failure `JarvisError` — and `tools/research.py` (`search`,

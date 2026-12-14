@@ -1,13 +1,18 @@
 //! The agent's browser, as far as the edge reaches it: where it is, launching
 //! one when nothing listens there (`tools/browser.py`'s "Reaching the
-//! browser", which the agent's scripts run — change both), and the live view of it (`screencast.rs`, `ws.rs`).
+//! browser", which the agent's scripts run — change both), the live view of
+//! it (`screencast.rs`, `ws.rs`), and driving it for `jarvis browser …`
+//! (`act.rs`, `snapshot.rs`).
 //!
-//! The browser is its own process. The agent's scripts drive it through
-//! Playwright; the edge finds it, starts it, watches it, and reads pages in
-//! it for `jarvis read` (`research/rung.rs`) — all on the same tab.
+//! The browser is its own process. The edge finds it, starts it, watches it,
+//! reads pages in it for `jarvis read` (`research/rung.rs`) and drives it for
+//! `jarvis browser` — all on the agent's tab (`AgentTab`), one at a time.
+//! Scripts can still drive it through Playwright (`page()`, the first tab).
 
+pub mod act;
 pub mod cdp;
 pub mod screencast;
+pub mod snapshot;
 pub mod ws;
 
 use std::path::{Path, PathBuf};
@@ -114,32 +119,122 @@ fn expanduser(path: &str) -> PathBuf {
     }
 }
 
-/// The agent's tab — `ctx.pages[0] if ctx.pages else ctx.new_page()`, the
-/// first page `Target.setAutoAttach` reports — attached on `cdp`: its session.
+/// The agent's tab: which page target the reads, the actions and the live
+/// view are on, and the one-at-a-time lock over driving it (which holds the
+/// refs the last snapshot handed out). One per server.
+pub struct AgentTab {
+    /// One driver at a time: a read (`research/rung.rs`) or an action (`act.rs`).
+    pub lock: tokio::sync::Mutex<snapshot::Refs>,
+    /// The page target chosen with `jarvis browser tab` / `new-tab`; none (or
+    /// one that has gone) is the first page, as Playwright's `pages[0]`. The
+    /// live view follows it (`screencast.rs`).
+    target: tokio::sync::watch::Sender<Option<String>>,
+    /// The page targets in the order they were first seen, so a tab keeps
+    /// its number between commands (attach order alone doesn't hold).
+    order: std::sync::Mutex<Vec<String>>,
+}
+
+impl AgentTab {
+    pub fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(AgentTab { lock: Default::default(), target: tokio::sync::watch::channel(None).0, order: Default::default() })
+    }
+
+    pub fn chosen(&self) -> Option<String> {
+        self.target.borrow().clone()
+    }
+
+    /// Drive `target` from now on.
+    pub fn choose(&self, target: &str) {
+        self.target.send_if_modified(|t| {
+            let changed = t.as_deref() != Some(target);
+            *t = Some(target.to_string());
+            changed
+        });
+    }
+
+    pub fn watch(&self) -> tokio::sync::watch::Receiver<Option<String>> {
+        self.target.subscribe()
+    }
+
+    /// `pages` put in the order their tabs were first seen (new ones last),
+    /// which is remembered as the browser's tabs now.
+    pub fn arrange(&self, pages: &mut [Page]) {
+        let order = self.order.lock().expect("tab order lock");
+        let rank = |p: &Page| order.iter().position(|t| *t == p.target).unwrap_or(usize::MAX);
+        pages.sort_by_key(rank);
+        drop(order);
+        self.remember(pages);
+    }
+
+    pub fn remember(&self, pages: &[Page]) {
+        *self.order.lock().expect("tab order lock") = pages.iter().map(|p| p.target.clone()).collect();
+    }
+}
+
+/// A page target attached on a connection.
+#[derive(Clone, Debug)]
+pub struct Page {
+    pub target: String,
+    pub session: String,
+    pub url: String,
+    pub title: String,
+}
+
+/// The browser's pages on a connection, in the order `Target.setAutoAttach`
+/// reports them (Playwright's `ctx.pages`), and which is the agent's.
+pub struct Tabs {
+    pub pages: Vec<Page>,
+    pub current: usize,
+}
+
+impl Tabs {
+    pub fn page(&self) -> &Page {
+        &self.pages[self.current]
+    }
+}
+
+/// The page an `attachedToTarget` event attached, if it is one.
+pub fn attached(ev: &cdp::Event) -> Option<Page> {
+    let info = &ev.params["targetInfo"];
+    (ev.method == "Target.attachedToTarget" && info["type"] == "page").then(|| Page {
+        target: info["targetId"].as_str().unwrap_or_default().to_string(),
+        session: ev.params["sessionId"].as_str().unwrap_or_default().to_string(),
+        url: info["url"].as_str().unwrap_or_default().to_string(),
+        title: info["title"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// Every page attached on `cdp` (flattened sessions) and the agent's among
+/// them — the one chosen, else the first (`ctx.pages[0] if ctx.pages else
+/// ctx.new_page()`), recorded as chosen.
 pub async fn agent_tab(
     cdp: &cdp::Cdp,
     events: &mut tokio::sync::mpsc::UnboundedReceiver<cdp::Event>,
-) -> Result<String, String> {
+    tab: &AgentTab,
+) -> Result<Tabs, String> {
     // Every existing target is reported before the reply, in Playwright's order.
     cdp.call(None, "Target.setAutoAttach", serde_json::json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}))
         .await?;
-    let mut session = None;
+    let mut pages = Vec::new();
     while let Ok(ev) = events.try_recv() {
-        if session.is_none() && ev.method == "Target.attachedToTarget" && ev.params["targetInfo"]["type"] == "page" {
-            session = ev.params["sessionId"].as_str().map(str::to_string);
+        pages.extend(attached(&ev));
+    }
+    if pages.is_empty() {
+        let created = cdp.call(None, "Target.createTarget", serde_json::json!({"url": "about:blank"})).await?;
+        let target = created["targetId"].clone();
+        loop {
+            let ev = events.recv().await.ok_or("the browser connection closed")?;
+            if let Some(page) = attached(&ev).filter(|p| target == p.target.as_str()) {
+                pages.push(page);
+                break;
+            }
         }
     }
-    if let Some(session) = session {
-        return Ok(session);
-    }
-    let created = cdp.call(None, "Target.createTarget", serde_json::json!({"url": "about:blank"})).await?;
-    let target = created["targetId"].clone();
-    loop {
-        let ev = events.recv().await.ok_or("the browser connection closed")?;
-        if ev.method == "Target.attachedToTarget" && ev.params["targetInfo"]["targetId"] == target {
-            return Ok(ev.params["sessionId"].as_str().unwrap_or_default().to_string());
-        }
-    }
+    tab.arrange(&mut pages);
+    let chosen = tab.chosen();
+    let current = pages.iter().position(|p| Some(&p.target) == chosen.as_ref()).unwrap_or(0);
+    tab.choose(&pages[current].target);
+    Ok(Tabs { pages, current })
 }
 
 /// `_has_display()`: macOS always has one; Linux needs a session.

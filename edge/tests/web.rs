@@ -523,7 +523,7 @@ async fn a_failed_read_names_the_way_past_a_block() {
     let blocked = site.route("/blocked", Route::Fixed((403, Some("text/html"), b"<html>Forbidden</html>".to_vec())));
     let out = read(&edge, &blocked, json!({})).await;
     assert!(out.contains("http: Client error '403 Forbidden'"), "{out}");
-    assert!(out.contains("retry with `jarvis read <url> --browser`") && out.contains("from tools.browser import page"), "{out}");
+    assert!(out.contains("retry with `jarvis read <url> --browser`") && out.contains("`jarvis browser goto <url>`"), "{out}");
     // Asked for the browser and none there: said once, nothing suggested.
     let out = read(&edge, &blocked, json!({"b": true})).await;
     assert!(out.starts_with(&format!("Failed to read '{blocked}' in the browser: no Chromium-based browser found")), "{out}");
